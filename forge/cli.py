@@ -2,9 +2,30 @@ import sys
 import os
 import subprocess
 import time
+import atexit
 from forge.core.ipc import send_ipc, SOCK_PATH
 from forge.core.command_parser import CommandParser
 from forge.core.session_manager import SessionManager
+
+# Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
+# only GNU Readline does. Importing it patches input() to support
+# left/right cursor movement, backspace/delete, and up/down command
+# history for free. History is also persisted across runs.
+try:
+    import readline
+
+    _HISTORY_FILE = os.path.expanduser("~/.local/state/forge/history")
+    os.makedirs(os.path.dirname(_HISTORY_FILE), exist_ok=True)
+    try:
+        readline.read_history_file(_HISTORY_FILE)
+    except FileNotFoundError:
+        pass
+    readline.set_history_length(1000)
+    atexit.register(readline.write_history_file, _HISTORY_FILE)
+except ImportError:
+    # Not available on some platforms (e.g. plain Windows) - arrow
+    # keys/history simply won't work there, everything else still does.
+    pass
 
 
 def ensure_browser_manager():
