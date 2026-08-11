@@ -41,9 +41,22 @@ def ensure_browser_manager():
         except OSError:
             pass
 
+    # На некоторых машинах (особенно с гибридной Intel/AMD графикой и
+    # проблемными связками GPU-драйверов) QtWebEngine теряет GPU-контекст
+    # в бесконечном цикле (Vulkan/EGL "Context lost" ошибки) - из-за этого
+    # окно рендерится, но не реагирует на клики мыши вообще. Полностью
+    # отключаем GPU-ускорение и переходим на программный (software)
+    # рендеринг - медленнее, зато стабильно и клики работают.
+    env = os.environ.copy()
+    env["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+        "--disable-gpu --disable-gpu-compositing --disable-software-rasterizer"
+    )
+    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+
     # Daemonize the browser manager
     subprocess.Popen(
         [sys.executable, "-m", "forge.browser_manager"],
+        env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
