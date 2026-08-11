@@ -1,0 +1,65 @@
+import socket
+import os
+import json
+import threading
+
+# Strictly local, user-specific socket path
+SOCK_DIR = os.path.expanduser("~/.local/state/forge")
+SOCK_PATH = os.path.join(SOCK_DIR, "forge.sock")
+
+
+def send_ipc(request, timeout=2.0):
+    """Client: Sends JSON to Browser Manager and waits for response."""
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client.settimeout(timeout)
+    try:
+        client.connect(SOCK_PATH)
+        client.sendall(json.dumps(request).encode('utf-8'))
+        response = client.recv(8192).decode('utf-8')
+        return json.loads(response)
+    except Exception as e:
+        return {"status": "error", "msg": str(e)}
+    finally:
+        client.close()
+
+
+def start_ipc_server(handler):
+    """Server: Listens for CLI commands in a background thread.
+
+    NOTE: `handler` is invoked from this background thread. If it touches
+    non-thread-safe resources (e.g. Qt/QtWebEngine widgets), it is the
+    handler's responsibility to marshal the call onto the correct thread
+    and block until the result is ready (see browser_manager.IPCBridge).
+    """
+    os.makedirs(SOCK_DIR, exist_ok=True)
+    if os.path.exists(SOCK_PATH):
+        try:
+            os.unlink(SOCK_PATH)
+        except OSError:
+            pass
+
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(SOCK_PATH)
+    server.listen(5)
+
+    def listen_loop():
+        while True:
+            conn = None
+            try:
+                conn, _ = server.accept()
+                data = conn.recv(8192).decode('utf-8')
+                if data:
+                    request = json.loads(data)
+                    response = handler(request)
+                    conn.sendall(json.dumps(response).encode('utf-8'))
+            except Exception as e:
+                if conn:
+                    try:
+                        conn.sendall(json.dumps({"status": "error", "msg": str(e)}).encode('utf-8'))
+                    except Exception:
+                        pass
+            finally:
+                if conn:
+                    conn.close()
+
+    threading.Thread(target=listen_loop, daemon=True).start()
