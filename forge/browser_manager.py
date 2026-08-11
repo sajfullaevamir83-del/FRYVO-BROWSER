@@ -5,7 +5,7 @@ import threading
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
-from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal
+from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer
 from forge.core.ipc import start_ipc_server
 
 # Must match forge.core.session_manager's validation - session names end
@@ -41,9 +41,28 @@ class SessionWindow(QMainWindow):
         if not qurl.scheme() and not url.startswith("about:"):
             qurl = QUrl("http://" + url)
         self.page.setUrl(qurl)
+        self._grab_focus()
+
+    def _grab_focus(self):
+        """Force keyboard/mouse focus onto this window and its web view.
+
+        Window managers often refuse to hand focus to a window that
+        appears programmatically (not from a direct user click) - this
+        is "focus-stealing prevention". A single activateWindow() call
+        right after show() is frequently ignored, so we ask again a
+        moment later, after the window manager has actually mapped
+        the window.
+        """
         self.show()
-        self.activateWindow()
         self.raise_()
+        self.activateWindow()
+        self.view.setFocus(Qt.FocusReason.OtherFocusReason)
+        QTimer.singleShot(150, self._reassert_focus)
+
+    def _reassert_focus(self):
+        self.raise_()
+        self.activateWindow()
+        self.view.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def back(self):
         if self.page.history().canGoBack():
@@ -94,9 +113,7 @@ def handle_ipc_main_thread(request):
         return {"status": "ok"}
     elif action == "use_session":
         if session in windows:
-            windows[session].show()
-            windows[session].activateWindow()
-            windows[session].raise_()
+            windows[session]._grab_focus()
             return {"status": "ok"}
         return {"status": "error", "msg": "Session not found"}
     elif action == "go":
