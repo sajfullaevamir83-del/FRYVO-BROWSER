@@ -1,11 +1,41 @@
-from urllib.parse import quote
 from forge.core.ipc import send_ipc
+from forge.core.search_engines import SearchEngineManager
 
 
 class CommandParser:
+    # Однобуквенные сокращения верхнеуровневых команд.
+    # Полные имена команд по-прежнему работают как раньше.
+    TOP_ALIASES = {
+        "G": "GO",
+        "O": "OPEN",
+        "S": "SEARCH",
+        "B": "BACK",
+        "F": "FORWARD",
+        "R": "RELOAD",
+        "E": "ENGINE",
+        "H": "HELP",
+        "V": "VERSION",
+        "X": "EXIT",
+    }
+
+    SESSION_ALIASES = {
+        "C": "CREATE",
+        "L": "LIST",
+        "U": "USE",
+        "D": "CLOSE",  # D = delete/close
+    }
+
+    ENGINE_ALIASES = {
+        "L": "LIST",
+        "S": "SET",
+        "A": "ADD",
+        "D": "DEL",
+    }
+
     def __init__(self, session_manager, terminal):
         self.sm = session_manager
         self.term = terminal
+        self.engines = SearchEngineManager()
 
     def parse(self, raw_input):
         raw_input = raw_input.strip()
@@ -16,24 +46,38 @@ class CommandParser:
         if "." in raw_input and " " not in raw_input and not raw_input.startswith("/"):
             return self.cmd_go(raw_input)
 
-        if not raw_input.upper().startswith("/FORGE "):
+        # Поддерживаем короткий префикс "/F" и полный "/FORGE" (для совместимости)
+        upper_input = raw_input.upper()
+        if upper_input.startswith("/FORGE "):
+            prefix_len = 7
+        elif upper_input.startswith("/F "):
+            prefix_len = 3
+        else:
             if raw_input.startswith("/"):
-                self.term.print("Invalid command prefix.\n\nAll FORGE commands must begin with:\n\n/FORGE\n\nExample:\n\n/FORGE SEARCH minecraft")
+                self.term.print(
+                    "Invalid command prefix.\n\nAll FORGE commands must begin with:\n\n"
+                    "/F  (or /FORGE)\n\nExample:\n\n/F S minecraft"
+                )
             else:
                 self.term.print(f"Unknown command or invalid URL: {raw_input}")
             return
 
-        parts = raw_input[7:].split(" ", 1)
+        parts = raw_input[prefix_len:].split(" ", 1)
         cmd_base = parts[0].upper()
         args = parts[1] if len(parts) > 1 else ""
+
+        # Разворачиваем однобуквенное сокращение в полное имя
+        cmd_base = self.TOP_ALIASES.get(cmd_base, cmd_base)
 
         cmd_full = cmd_base
         sub_args = args
 
-        if cmd_base in ["SESSION", "THEME"]:
+        if cmd_base in ["SESSION", "ENGINE"]:
             sub_parts = args.split(" ", 1)
-            if sub_parts:
+            if sub_parts and sub_parts[0]:
                 sub_cmd = sub_parts[0].upper()
+                alias_table = self.SESSION_ALIASES if cmd_base == "SESSION" else self.ENGINE_ALIASES
+                sub_cmd = alias_table.get(sub_cmd, sub_cmd)
                 sub_args = sub_parts[1] if len(sub_parts) > 1 else ""
                 cmd_full = f"{cmd_base}_{sub_cmd}"
 
@@ -42,8 +86,6 @@ class CommandParser:
             self.cmd_go(sub_args)
         elif cmd_full == "SEARCH":
             self.cmd_search(sub_args)
-        elif cmd_full == "GOOGLE":
-            self.cmd_google(sub_args)
         elif cmd_full in ["BACK", "FORWARD", "RELOAD"]:
             self.send_nav(cmd_full.lower())
         elif cmd_full == "SESSION_CREATE":
@@ -54,6 +96,14 @@ class CommandParser:
             self.sm.use(sub_args, self.term)
         elif cmd_full == "SESSION_CLOSE":
             self.sm.close(sub_args, self.term)
+        elif cmd_full == "ENGINE_LIST":
+            self.engines.list_engines(self.term)
+        elif cmd_full == "ENGINE_SET":
+            self.engines.set_engine(sub_args, self.term)
+        elif cmd_full == "ENGINE_ADD":
+            self.engines.add_engine(sub_args, self.term)
+        elif cmd_full == "ENGINE_DEL":
+            self.engines.remove_engine(sub_args, self.term)
         elif cmd_full == "HELP":
             self.cmd_help()
         elif cmd_full == "VERSION":
@@ -78,12 +128,7 @@ class CommandParser:
     def cmd_search(self, args):
         if not args:
             return self.term.print("Missing argument: <query>")
-        self.cmd_go(f"https://duckduckgo.com/?q={quote(args)}")
-
-    def cmd_google(self, args):
-        if not args:
-            return self.term.print("Missing argument: <query>")
-        self.cmd_go(f"https://www.google.com/search?q={quote(args)}")
+        self.cmd_go(self.engines.build_url(args))
 
     def send_nav(self, action):
         res = send_ipc({"action": action, "session": self.sm.active_session})
@@ -96,23 +141,29 @@ class CommandParser:
                 self.term.print("Reloaded page.")
 
     def cmd_help(self):
-        self.term.print("""FORGE COMMANDS
+        self.term.print("""FORGE COMMANDS  (prefix: /F, or /FORGE)
+Short letter shown in [brackets] can replace the full word.
 
 Navigation
-  /FORGE GO <url>
-  /FORGE SEARCH <query>
-  /FORGE GOOGLE <query>
-  /FORGE BACK
-  /FORGE FORWARD
-  /FORGE RELOAD
+  /F GO[G] <url>
+  /F SEARCH[S] <query>       (uses current default search engine)
+  /F BACK[B]
+  /F FORWARD[F]
+  /F RELOAD[R]
+
+Search engines
+  /F ENGINE[E] LIST[L]
+  /F ENGINE[E] SET[S] <name>          e.g. /F E S ddg
+  /F ENGINE[E] ADD[A] <name> <url>    url must contain {q}
+  /F ENGINE[E] DEL[D] <name>
 
 Sessions
-  /FORGE SESSION CREATE <name>
-  /FORGE SESSION LIST
-  /FORGE SESSION USE <name>
-  /FORGE SESSION CLOSE <name>
+  /F SESSION CREATE[C] <name>
+  /F SESSION LIST[L]
+  /F SESSION USE[U] <name>
+  /F SESSION CLOSE[D] <name>
 
 System
-  /FORGE HELP
-  /FORGE VERSION
-  /FORGE EXIT""")
+  /F HELP[H]
+  /F VERSION[V]
+  /F EXIT[X]""")
