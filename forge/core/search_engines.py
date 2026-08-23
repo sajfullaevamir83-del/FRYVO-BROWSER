@@ -6,23 +6,50 @@ class SearchEngineManager:
     Хранит список поисковиков и текущий выбранный (используется командой
     /F SEARCH). URL-шаблон каждого движка должен содержать плейсхолдер
     {q}, куда подставляется URL-encoded запрос.
+
+    Пресеты (google/duckduckgo/bing/yandex) всегда доступны и не
+    сохраняются в конфиг - только добавленные пользователем движки и
+    текущий выбор персистентны.
     """
 
-    def __init__(self):
-        self.engines = {
-            "google": "https://www.google.com/search?q={q}",
-            "duckduckgo": "https://duckduckgo.com/?q={q}",
-            "bing": "https://www.bing.com/search?q={q}",
-            "yandex": "https://yandex.com/search/?text={q}",
-        }
-        # Короткие алиасы для удобства /F ENGINE SET ddg
-        self.aliases = {
-            "ddg": "duckduckgo",
-            "g": "google",
-            "b": "bing",
-            "y": "yandex",
-        }
+    PRESETS = {
+        "google": "https://www.google.com/search?q={q}",
+        "duckduckgo": "https://duckduckgo.com/?q={q}",
+        "bing": "https://www.bing.com/search?q={q}",
+        "yandex": "https://yandex.com/search/?text={q}",
+    }
+
+    # Короткие алиасы для удобства /F ENGINE SET ddg
+    ALIASES = {
+        "ddg": "duckduckgo",
+        "g": "google",
+        "b": "bing",
+        "y": "yandex",
+    }
+
+    def __init__(self, config=None):
+        self.config = config
+        self.engines = dict(self.PRESETS)
+        self.aliases = dict(self.ALIASES)
         self.current = "google"
+
+        if config is not None:
+            eng_cfg = config.data.get("engines", {})
+            custom = eng_cfg.get("custom", {})
+            if isinstance(custom, dict):
+                self.engines.update(custom)
+            saved_current = eng_cfg.get("current")
+            if saved_current in self.engines:
+                self.current = saved_current
+
+        self._save()
+
+    def _save(self):
+        if self.config is None:
+            return
+        custom = {name: url for name, url in self.engines.items() if name not in self.PRESETS}
+        self.config.data["engines"] = {"current": self.current, "custom": custom}
+        self.config.save()
 
     def _resolve(self, name):
         name = name.lower()
@@ -37,6 +64,7 @@ class SearchEngineManager:
                 f"Unknown engine '{name}'. Use /F ENGINE LIST to see available options."
             )
         self.current = key
+        self._save()
         term.print(f"Default search engine set to: {key}")
 
     def add_engine(self, args, term):
@@ -51,6 +79,7 @@ class SearchEngineManager:
         if "{q}" not in url:
             return term.print("Error: URL template must contain a {q} placeholder for the query.")
         self.engines[name] = url
+        self._save()
         term.print(f"Added search engine: {name}")
 
     def remove_engine(self, name, term):
@@ -62,6 +91,7 @@ class SearchEngineManager:
         if key == self.current:
             return term.print("Error: Cannot remove the currently active engine. Switch first.")
         del self.engines[key]
+        self._save()
         term.print(f"Removed search engine: {key}")
 
     def list_engines(self, term):
