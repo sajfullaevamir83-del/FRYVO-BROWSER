@@ -6,6 +6,7 @@ import atexit
 from forge.core.ipc import send_ipc, SOCK_PATH
 from forge.core.command_parser import CommandParser
 from forge.core.session_manager import SessionManager
+from forge.core.config import ConfigStore
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
 # only GNU Readline does. Importing it patches input() to support
@@ -82,7 +83,7 @@ class Terminal:
         try:
             return input(prompt)
         except EOFError:
-            return "/FORGE EXIT"
+            return "/F EXIT"
 
 
 def main():
@@ -97,8 +98,9 @@ def main():
         term.print("Error: Failed to start Browser Manager Daemon. (Is PyQt6 installed?)")
         sys.exit(1)
 
-    session_manager = SessionManager()
-    parser = CommandParser(session_manager, term)
+    config = ConfigStore()
+    session_manager = SessionManager(config)
+    parser = CommandParser(session_manager, term, config)
 
     while True:
         try:
@@ -107,7 +109,7 @@ def main():
                 continue
             parser.parse(cmd)
         except KeyboardInterrupt:
-            term.print("\nUse /FORGE EXIT to close cleanly.")
+            term.print("\nUse /F EXIT to close cleanly.")
             send_ipc({"action": "exit"})
             break
 
