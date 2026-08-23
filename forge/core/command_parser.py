@@ -1,5 +1,6 @@
 from forge.core.ipc import send_ipc
 from forge.core.search_engines import SearchEngineManager
+from forge.core.history_manager import HistoryManager
 
 
 class CommandParser:
@@ -13,6 +14,7 @@ class CommandParser:
         "F": "FORWARD",
         "R": "RELOAD",
         "E": "ENGINE",
+        "Y": "HISTORY",
         "I": "STATUS",  # I = info
         "H": "HELP",
         "V": "VERSION",
@@ -33,10 +35,18 @@ class CommandParser:
         "D": "DEL",
     }
 
-    def __init__(self, session_manager, terminal):
+    HISTORY_ALIASES = {
+        "L": "LIST",
+        "G": "GO",
+        "C": "CLEAR",
+    }
+
+    def __init__(self, session_manager, terminal, config=None):
         self.sm = session_manager
         self.term = terminal
-        self.engines = SearchEngineManager()
+        self.config = config
+        self.engines = SearchEngineManager(config)
+        self.history = HistoryManager(config)
 
     def parse(self, raw_input):
         raw_input = raw_input.strip()
@@ -73,11 +83,15 @@ class CommandParser:
         cmd_full = cmd_base
         sub_args = args
 
-        if cmd_base in ["SESSION", "ENGINE"]:
+        if cmd_base in ["SESSION", "ENGINE", "HISTORY"]:
             sub_parts = args.split(" ", 1)
             if sub_parts and sub_parts[0]:
                 sub_cmd = sub_parts[0].upper()
-                alias_table = self.SESSION_ALIASES if cmd_base == "SESSION" else self.ENGINE_ALIASES
+                alias_table = {
+                    "SESSION": self.SESSION_ALIASES,
+                    "ENGINE": self.ENGINE_ALIASES,
+                    "HISTORY": self.HISTORY_ALIASES,
+                }[cmd_base]
                 sub_cmd = alias_table.get(sub_cmd, sub_cmd)
                 sub_args = sub_parts[1] if len(sub_parts) > 1 else ""
                 cmd_full = f"{cmd_base}_{sub_cmd}"
@@ -105,6 +119,12 @@ class CommandParser:
             self.engines.add_engine(sub_args, self.term)
         elif cmd_full == "ENGINE_DEL":
             self.engines.remove_engine(sub_args, self.term)
+        elif cmd_full == "HISTORY_LIST":
+            self.history.list_history(self.sm.active_session, self.term, sub_args)
+        elif cmd_full == "HISTORY_GO":
+            self.cmd_history_go(sub_args)
+        elif cmd_full == "HISTORY_CLEAR":
+            self.cmd_history_clear(sub_args)
         elif cmd_full == "STATUS":
             self.cmd_status()
         elif cmd_full == "HELP":
@@ -119,12 +139,14 @@ class CommandParser:
         else:
             self.term.print(f"Unknown FORGE command: {cmd_base}")
 
-    def cmd_go(self, args):
+    def cmd_go(self, args, record=True):
         if not args:
             return self.term.print("Missing argument: <url>")
         res = send_ipc({"action": "go", "session": self.sm.active_session, "url": args})
         if res.get("status") == "ok":
             self.term.print("Opening browser window...")
+            if record:
+                self.history.record(self.sm.active_session, args)
         else:
             self.term.print(f"Browser Error: {res.get('msg')}")
 
@@ -132,6 +154,22 @@ class CommandParser:
         if not args:
             return self.term.print("Missing argument: <query>")
         self.cmd_go(self.engines.build_url(args))
+
+    def cmd_history_go(self, args):
+        if not args or not args.strip().lstrip("-").isdigit():
+            return self.term.print("Usage: /F HISTORY GO <number>  (see /F HISTORY LIST for numbers)")
+        idx = int(args.strip())
+        url = self.history.get_url(self.sm.active_session, idx)
+        if url is None:
+            return self.term.print(f"No history entry #{idx} for session '{self.sm.active_session}'.")
+        # record=False - не плодим дубликаты при повторном переходе из истории
+        self.cmd_go(url, record=False)
+
+    def cmd_history_clear(self, args):
+        if args.strip().upper() == "ALL":
+            self.history.clear_all(self.term)
+        else:
+            self.history.clear(self.sm.active_session, self.term)
 
     def send_nav(self, action):
         res = send_ipc({"action": action, "session": self.sm.active_session})
@@ -176,15 +214,20 @@ Navigation
 
 Search engines
   /F ENGINE[E] LIST[L]
-  /F ENGINE[E] SET[S] <name>          e.g. /F E S ddg
-  /F ENGINE[E] ADD[A] <name> <url>    url must contain {q}
-  /F ENGINE[E] DEL[D] <name>
+  /F ENGINE[E] SET[S] <n>          e.g. /F E S ddg
+  /F ENGINE[E] ADD[A] <n> <url>    url must contain {q}
+  /F ENGINE[E] DEL[D] <n>
+
+History (per session, saved to disk)
+  /F HISTORY[Y] LIST[L] [ALL]
+  /F HISTORY[Y] GO[G] <n>
+  /F HISTORY[Y] CLEAR[C] [ALL]
 
 Sessions
-  /F SESSION CREATE[C] <name>
+  /F SESSION CREATE[C] <n>
   /F SESSION LIST[L]
-  /F SESSION USE[U] <name>
-  /F SESSION CLOSE[D] <name>
+  /F SESSION USE[U] <n>
+  /F SESSION CLOSE[D] <n>
 
 System
   /F STATUS[I]
