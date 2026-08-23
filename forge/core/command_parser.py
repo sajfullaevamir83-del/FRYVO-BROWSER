@@ -13,6 +13,7 @@ class CommandParser:
         "F": "FORWARD",
         "R": "RELOAD",
         "E": "ENGINE",
+        "I": "STATUS",  # I = info
         "H": "HELP",
         "V": "VERSION",
         "X": "EXIT",
@@ -104,6 +105,8 @@ class CommandParser:
             self.engines.add_engine(sub_args, self.term)
         elif cmd_full == "ENGINE_DEL":
             self.engines.remove_engine(sub_args, self.term)
+        elif cmd_full == "STATUS":
+            self.cmd_status()
         elif cmd_full == "HELP":
             self.cmd_help()
         elif cmd_full == "VERSION":
@@ -140,6 +143,26 @@ class CommandParser:
             elif action == "reload":
                 self.term.print("Reloaded page.")
 
+    def cmd_status(self):
+        active = self.sm.active_session
+        url = "(unknown)"
+
+        res = send_ipc({"action": "get_sessions_info"})
+        if res.get("status") == "ok":
+            for s in res.get("sessions", []):
+                if s["name"] == active:
+                    url = s.get("url", "(unknown)")
+                    break
+        else:
+            url = f"(error: {res.get('msg')})"
+
+        self.term.print(
+            "FORGE STATUS\n\n"
+            f"  Session: {active}\n"
+            f"  URL:     {url}\n"
+            f"  Engine:  {self.engines.current}"
+        )
+
     def cmd_help(self):
         self.term.print("""FORGE COMMANDS  (prefix: /F, or /FORGE)
 Short letter shown in [brackets] can replace the full word.
@@ -164,6 +187,7 @@ Sessions
   /F SESSION CLOSE[D] <name>
 
 System
+  /F STATUS[I]
   /F HELP[H]
   /F VERSION[V]
   /F EXIT[X]""")
