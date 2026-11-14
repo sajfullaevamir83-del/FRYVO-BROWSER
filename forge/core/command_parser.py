@@ -1,6 +1,7 @@
 from forge.core.ipc import send_ipc
 from forge.core.search_engines import SearchEngineManager
 from forge.core.history_manager import HistoryManager
+from forge.core.cmdparse import parse as parse_vim, ParseError
 
 
 class CommandParser:
@@ -57,13 +58,14 @@ class CommandParser:
         if "." in raw_input and " " not in raw_input and not raw_input.startswith("/"):
             return self.cmd_go(raw_input)
 
-        # Поддерживаем короткий префикс "/F" и полный "/FORGE" (для совместимости)
-        upper_input = raw_input.upper()
-        if upper_input.startswith("/FORGE "):
-            prefix_len = 7
-        elif upper_input.startswith("/F "):
-            prefix_len = 3
-        else:
+        # Команды в стиле vim (/fx, /fbb, /f3b, /fes ddg) и старый синтаксис (/F ...)
+        try:
+            commands = parse_vim(raw_input)
+        except ParseError as e:
+            self.term.print(f"Error: {e}")
+            return
+
+        if commands is None:
             if raw_input.startswith("/"):
                 self.term.print(
                     "Invalid command prefix.\n\nAll FORGE commands must begin with:\n\n"
@@ -73,7 +75,15 @@ class CommandParser:
                 self.term.print(f"Unknown command or invalid URL: {raw_input}")
             return
 
-        parts = raw_input[prefix_len:].split(" ", 1)
+        if not commands:
+            self.term.print("Type /F HELP to see the commands.")
+            return
+
+        for tokens in commands:
+            self._execute(" ".join(tokens))
+
+    def _execute(self, line):
+        parts = line.split(" ", 1)
         cmd_base = parts[0].upper()
         args = parts[1] if len(parts) > 1 else ""
 
@@ -204,6 +214,8 @@ class CommandParser:
     def cmd_help(self):
         self.term.print("""FORGE COMMANDS  (prefix: /F, or /FORGE)
 Short letter shown in [brackets] can replace the full word.
+Vim style: no space needed and letters can be chained,
+  e.g. /FX  /FBB  /F3B  /FBR  /FES ddg  /FG example.com
 
 Navigation
   /F GO[G] <url>
