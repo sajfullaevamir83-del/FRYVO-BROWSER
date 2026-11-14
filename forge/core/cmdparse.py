@@ -1,0 +1,138 @@
+"""Разбор команд в стиле vim: /fx, /fbb, /f3b, /fes ddg, ...
+
+parse(line) превращает строку в список команд, где каждая команда --
+список слов в старом полном синтаксисе, например ["engine", "set", "ddg"].
+Так существующий обработчик команд менять не нужно.
+
+Возвращает:
+  None  -- строка не начинается с /f или /forge (это не команда)
+  []    -- голый /f без команды
+  [[...], [...]] -- одна или несколько команд
+"""
+import re
+
+
+class ParseError(ValueError):
+    pass
+
+
+# Вид аргумента: None -- без аргумента, "arg" -- обязателен, "opt" -- необязателен
+COMMANDS = {
+    "g": ("go", "arg"),
+    "o": ("open", "arg"),
+    "s": ("search", "opt"),
+    "b": ("back", None),
+    "f": ("forward", None),
+    "r": ("reload", None),
+    "i": ("status", None),
+    "h": ("help", None),
+    "v": ("version", None),
+    "x": ("exit", None),
+}
+
+GROUPS = {
+    "e": ("engine", {
+        "l": ("list", None),
+        "s": ("set", "arg"),
+        "a": ("add", "arg"),
+        "d": ("del", "arg"),
+    }),
+    "y": ("history", {
+        "l": ("list", "opt"),
+        "g": ("go", "arg"),
+        "c": ("clear", "opt"),
+    }),
+}
+
+# Полные слова имеют приоритет над цепочкой букв: /f help, /f engine set ddg
+FULL_WORDS = {
+    "go", "open", "search", "back", "forward", "reload", "engine",
+    "history", "session", "status", "help", "version", "exit",
+}
+
+_PREFIX = re.compile(r"^/(forge(?=\s|$)|f)", re.IGNORECASE)
+
+
+def parse(line):
+    line = line.strip()
+    m = _PREFIX.match(line)
+    if not m:
+        return None
+    body = line[m.end():]
+    parts = body.split(None, 1)
+    if not parts:
+        return []
+    head = parts[0]
+    rest = parts[1] if len(parts) > 1 else ""
+    if head.lower() in FULL_WORDS:
+        return [body.split()]
+    return _parse_chain(head.lower(), rest.strip())
+
+
+def _take_sub(subs, rest, group):
+    """Подкоманда из следующего слова: /f e s ddg или /f e set ddg."""
+    words = rest.split(None, 1)
+    if not words:
+        raise ParseError(f"{group}: нужна подкоманда ({', '.join(subs)})")
+    word = words[0].lower()
+    tail = words[1] if len(words) > 1 else ""
+    if word in subs:
+        return word, tail
+    for letter, (name, _kind) in subs.items():
+        if word == name:
+            return letter, tail
+    raise ParseError(f"{group}: неизвестная подкоманда: {word}")
+
+
+def _parse_chain(head, rest):
+    result = []
+    i = 0
+    while i < len(head):
+        j = i
+        while j < len(head) and head[j].isdigit():
+            j += 1
+        count = int(head[i:j]) if j > i else 1
+        if count < 1:
+            raise ParseError("число повторов должно быть больше нуля")
+        i = j
+        if i >= len(head):
+            raise ParseError("после числа нужна команда")
+
+        ch = head[i]
+        i += 1
+        if ch in COMMANDS:
+            name, kind = COMMANDS[ch]
+            names = [name]
+        elif ch in GROUPS:
+            group, subs = GROUPS[ch]
+            if i < len(head):
+                sub = head[i]
+                i += 1
+                if sub not in subs:
+                    raise ParseError(f"{group}: неизвестная подкоманда: {sub}")
+            else:
+                sub, rest = _take_sub(subs, rest, group)
+            sub_name, kind = subs[sub]
+            names = [group, sub_name]
+        else:
+            raise ParseError(f"неизвестная команда: {ch}")
+
+        if kind is None:
+            for _ in range(count):
+                result.append(list(names))
+            continue
+
+        label = " ".join(names)
+        if count != 1:
+            raise ParseError(f"{label}: число повторов нельзя с аргументом")
+        if i < len(head):
+            raise ParseError(f"{label}: команда с аргументом должна быть последней")
+        args = rest.split()
+        if kind == "arg" and not args:
+            raise ParseError(f"{label}: нужен аргумент")
+        result.append(names + args)
+        rest = ""
+
+    if rest:
+        raise ParseError(f"лишние аргументы: {rest}")
+    return result
