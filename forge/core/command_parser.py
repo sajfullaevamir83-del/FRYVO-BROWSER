@@ -48,11 +48,22 @@ class CommandParser:
         self.config = config
         self.engines = SearchEngineManager(config)
         self.history = HistoryManager(config)
+        self.search_mode = False
+
+    def prompt(self):
+        session = self.sm.active_session
+        if self.search_mode:
+            return f"search[{session}|{self.engines.current}]> "
+        return f"forge[{session}]> "
 
     def parse(self, raw_input):
         raw_input = raw_input.strip()
         if not raw_input:
             return
+
+        # Режим поиска: всё, что не команда, считается поисковым запросом
+        if self.search_mode and not raw_input.startswith("/"):
+            return self.cmd_search(raw_input)
 
         # Авто-детект обычных URL
         if "." in raw_input and " " not in raw_input and not raw_input.startswith("/"):
@@ -76,7 +87,11 @@ class CommandParser:
             return
 
         if not commands:
-            self.term.print("Type /F HELP to see the commands.")
+            if self.search_mode:
+                self.search_mode = False
+                self.term.print("Search mode off.")
+            else:
+                self.term.print("Type /F HELP to see the commands.")
             return
 
         for tokens in commands:
@@ -162,7 +177,8 @@ class CommandParser:
 
     def cmd_search(self, args):
         if not args:
-            return self.term.print("Missing argument: <query>")
+            self.search_mode = True
+            return self.term.print("Search mode on. Type a query, /F leaves the mode.")
         self.cmd_go(self.engines.build_url(args))
 
     def cmd_history_go(self, args):
@@ -220,6 +236,8 @@ Vim style: no space needed and letters can be chained,
 Navigation
   /F GO[G] <url>
   /F SEARCH[S] <query>       (uses current default search engine)
+  /F SEARCH[S]               (no query: search mode, plain text is a query;
+                              a bare /F leaves the mode)
   /F BACK[B]
   /F FORWARD[F]
   /F RELOAD[R]

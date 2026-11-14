@@ -104,7 +104,7 @@ def main():
 
     while True:
         try:
-            cmd = term.read()
+            cmd = term.read(parser.prompt())
             if not cmd:
                 continue
             parser.parse(cmd)
