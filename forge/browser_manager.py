@@ -9,13 +9,54 @@ from forge.core.profile import ProfileStore
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer
 from forge.core.ipc import start_ipc_server
 
-# Must match forge.core.session_manager's validation - session names end
-# up in filesystem paths below, so keep them to a safe, boring charset.
+# Must match forge.core.session_manager's validation - workspace names come
+# from the CLI, so keep them to a safe, boring charset.
 _NAME_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 
 # Must be set BEFORE QApplication is constructed, or QtWebEngine can
 # crash/render incorrectly on some GPU drivers.
 QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+
+
+STATE_DIR = os.path.expanduser("~/.local/state/forge")
+
+_shared_profile = None
+
+
+def get_shared_profile():
+    """Один браузерный профиль на все рабочие пространства.
+
+    Куки, логины и кеш лежат в одной папке, поэтому вход в аккаунт
+    делается один раз и действует во всех пространствах. Пространства
+    различаются только страницами и историей.
+    """
+    global _shared_profile
+    if _shared_profile is not None:
+        return _shared_profile
+
+    path = os.path.join(STATE_DIR, "profiles", "default")
+
+    # Переезд со старой схемы (отдельный профиль на каждое окно): логины
+    # пространства main становятся логинами общего профиля.
+    legacy = os.path.join(STATE_DIR, "sessions", "main")
+    if not os.path.exists(path) and os.path.isdir(legacy):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            os.rename(legacy, path)
+        except OSError:
+            pass
+    os.makedirs(path, exist_ok=True)
+
+    # Родитель - QApplication, чтобы профиль жил дольше любого окна
+    # (в Qt страницы должны удаляться раньше своего профиля).
+    profile = QWebEngineProfile("default", app)
+    lang_header = ProfileStore().accept_language()
+    if lang_header:
+        profile.setHttpAcceptLanguage(lang_header)
+    profile.setCachePath(path)
+    profile.setPersistentStoragePath(path)
+    _shared_profile = profile
+    return profile
 
 
 class SessionWindow(QMainWindow):
@@ -25,15 +66,8 @@ class SessionWindow(QMainWindow):
         self.setWindowTitle(f"FORGE - {name}")
         self.resize(1024, 768)
 
-        # STRICT ISOLATION: Unique profile per session
-        self.profile = QWebEngineProfile(name, self)
-        lang_header = ProfileStore().accept_language()
-        if lang_header:
-            self.profile.setHttpAcceptLanguage(lang_header)
-        path = os.path.expanduser(f"~/.local/state/forge/sessions/{name}")
-        os.makedirs(path, exist_ok=True)
-        self.profile.setCachePath(path)
-        self.profile.setPersistentStoragePath(path)
+        # Общий профиль: логины одни на все рабочие пространства
+        self.profile = get_shared_profile()
 
         self.page = QWebEnginePage(self.profile, self)
         self.view = QWebEngineView(self)
@@ -116,10 +150,10 @@ def handle_ipc_main_thread(request):
         create_window(session)
         return {"status": "ok"}
     elif action == "use_session":
-        if session in windows:
-            windows[session]._grab_focus()
-            return {"status": "ok"}
-        return {"status": "error", "msg": "Session not found"}
+        # После перезапуска окон нет, а имена сохранены в конфиге CLI -
+        # поэтому окно создаётся при переключении, если его ещё нет.
+        create_window(session)._grab_focus()
+        return {"status": "ok"}
     elif action == "go":
         win = create_window(session)
         win.navigate(request.get("url", "about:blank"))
