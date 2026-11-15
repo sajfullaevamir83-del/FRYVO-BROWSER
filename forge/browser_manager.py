@@ -5,6 +5,7 @@ import threading
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
+from forge.core.profile import ProfileStore
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer
 from forge.core.ipc import start_ipc_server
 
@@ -26,6 +27,9 @@ class SessionWindow(QMainWindow):
 
         # STRICT ISOLATION: Unique profile per session
         self.profile = QWebEngineProfile(name, self)
+        lang_header = ProfileStore().accept_language()
+        if lang_header:
+            self.profile.setHttpAcceptLanguage(lang_header)
         path = os.path.expanduser(f"~/.local/state/forge/sessions/{name}")
         os.makedirs(path, exist_ok=True)
         self.profile.setCachePath(path)
