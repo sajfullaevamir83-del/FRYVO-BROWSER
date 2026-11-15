@@ -43,6 +43,7 @@ GROUPS = {
         "l": ("list", None),
         "u": ("use", "arg"),
         "d": ("close", "arg"),
+        "p": ("private", "opt"),
     }),
     "y": ("history", {
         "l": ("list", "opt"),

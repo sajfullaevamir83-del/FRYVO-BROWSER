@@ -31,6 +31,7 @@ class CommandParser:
         "L": "LIST",
         "U": "USE",
         "D": "CLOSE",  # D = delete/close
+        "P": "PRIVATE",
     }
 
     ENGINE_ALIASES = {
@@ -57,6 +58,8 @@ class CommandParser:
 
     def prompt(self):
         session = self.sm.active_session
+        if self.sm.is_private(session):
+            session = f"private:{session}"
         if self.search_mode:
             return f"search[{session}|{self.engines.current}]> "
         return f"forge[{session}]> "
@@ -138,6 +141,8 @@ class CommandParser:
             self.send_nav(cmd_full.lower())
         elif cmd_full == "SESSION_CREATE":
             self.sm.create(sub_args, self.term)
+        elif cmd_full == "SESSION_PRIVATE":
+            self.sm.create_private(sub_args, self.term)
         elif cmd_full == "SESSION_LIST":
             self.sm.list_sessions(self.term)
         elif cmd_full == "SESSION_USE":
@@ -153,7 +158,7 @@ class CommandParser:
         elif cmd_full == "ENGINE_DEL":
             self.engines.remove_engine(sub_args, self.term)
         elif cmd_full == "HISTORY_LIST":
-            self.history.list_history(self.sm.active_session, self.term, sub_args)
+            self.cmd_history_list(sub_args)
         elif cmd_full == "HISTORY_GO":
             self.cmd_history_go(sub_args)
         elif cmd_full == "HISTORY_CLEAR":
@@ -180,7 +185,7 @@ class CommandParser:
         res = send_ipc({"action": "go", "session": self.sm.active_session, "url": args})
         if res.get("status") == "ok":
             self.term.print("Opening browser window...")
-            if record:
+            if record and not self.sm.is_private(self.sm.active_session):
                 self.history.record(self.sm.active_session, args)
         else:
             self.term.print(f"Browser Error: {res.get('msg')}")
@@ -191,7 +196,20 @@ class CommandParser:
             return self.term.print("Search mode on. Type a query, /F leaves the mode.")
         self.cmd_go(self.engines.build_url(args))
 
+    def _private_no_history(self):
+        if self.sm.is_private(self.sm.active_session):
+            self.term.print("Private workspaces keep no history.")
+            return True
+        return False
+
+    def cmd_history_list(self, args):
+        if self._private_no_history():
+            return
+        self.history.list_history(self.sm.active_session, self.term, args)
+
     def cmd_history_go(self, args):
+        if self._private_no_history():
+            return
         if not args or not args.strip().lstrip("-").isdigit():
             return self.term.print("Usage: /F HISTORY GO <number>  (see /F HISTORY LIST for numbers)")
         idx = int(args.strip())
@@ -204,7 +222,7 @@ class CommandParser:
     def cmd_history_clear(self, args):
         if args.strip().upper() == "ALL":
             self.history.clear_all(self.term)
-        else:
+        elif not self._private_no_history():
             self.history.clear(self.sm.active_session, self.term)
 
     def send_nav(self, action):
@@ -259,9 +277,10 @@ class CommandParser:
         else:
             url = f"(error: {res.get('msg')})"
 
+        label = f"{active} (private)" if self.sm.is_private(active) else active
         self.term.print(
             "FORGE STATUS\n\n"
-            f"  Workspace: {active}\n"
+            f"  Workspace: {label}\n"
             f"  URL:       {url}\n"
             f"  Engine:    {self.engines.current}"
         )
@@ -309,11 +328,14 @@ History (kept per workspace, saved to disk)
 
 Workspaces (a named browser window with its own page and history)
   /F WORKSPACE[W] CREATE[C] <name>  create a workspace, e.g. /FWC study
+  /F WORKSPACE[W] PRIVATE[P] [name] create a private workspace, e.g. /FWP
   /F WORKSPACE[W] LIST[L]           list workspaces
   /F WORKSPACE[W] USE[U] <name>     switch to a workspace
   /F WORKSPACE[W] CLOSE[D] <name>   close a workspace
   Names: Latin letters, digits, - and _ (study, work-2).
   The active workspace is shown in the prompt: forge[main]>
+  Private workspace: its own cookies and logins (not the profile's), no
+  history, nothing saved, wiped when FORGE exits. Prompt: forge[private:name]>
   /F SESSION ... still works as the old name for /F WORKSPACE.
 
 Profile (beta)

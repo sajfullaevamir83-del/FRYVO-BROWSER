@@ -22,6 +22,15 @@ STATE_DIR = os.path.expanduser("~/.local/state/forge")
 
 _shared_profile = None
 
+# Профили приватных пространств. Держим ссылки, пока жива страница:
+# в Qt профиль нельзя удалять раньше страницы.
+_private_profiles = set()
+
+
+def _release_private_profile(profile):
+    _private_profiles.discard(profile)
+    profile.deleteLater()
+
 
 def get_shared_profile():
     """Один браузерный профиль на все рабочие пространства.
@@ -60,16 +69,31 @@ def get_shared_profile():
 
 
 class SessionWindow(QMainWindow):
-    def __init__(self, name):
+    def __init__(self, name, private=False):
         super().__init__()
         self.name = name
-        self.setWindowTitle(f"FORGE - {name}")
+        self.private = private
+        self.setWindowTitle(f"FORGE - private:{name}" if private else f"FORGE - {name}")
         self.resize(1024, 768)
 
-        # Общий профиль: логины одни на все рабочие пространства
-        self.profile = get_shared_profile()
+        if private:
+            # Профиль без имени и без путей: куки, кеш и история живут только
+            # в памяти и исчезают вместе с окном. Профиль пользователя
+            # (логины) тут не используется; язык страниц применяется.
+            self.profile = QWebEngineProfile()
+            _private_profiles.add(self.profile)
+            lang_header = ProfileStore().accept_language()
+            if lang_header:
+                self.profile.setHttpAcceptLanguage(lang_header)
+        else:
+            # Общий профиль: логины одни на все рабочие пространства
+            self.profile = get_shared_profile()
 
         self.page = QWebEnginePage(self.profile, self)
+        if private:
+            self.page.destroyed.connect(
+                lambda *_, p=self.profile: _release_private_profile(p)
+            )
         self.view = QWebEngineView(self)
         self.view.setPage(self.page)
         self.setCentralWidget(self.view)
@@ -123,9 +147,9 @@ app = QApplication(sys.argv)
 windows = {}
 
 
-def create_window(name):
+def create_window(name, private=False):
     if name not in windows:
-        win = SessionWindow(name)
+        win = SessionWindow(name, private)
         windows[name] = win
     return windows[name]
 
@@ -147,7 +171,7 @@ def handle_ipc_main_thread(request):
     if action == "ping":
         return {"status": "ok"}
     elif action == "create_session":
-        create_window(session)
+        create_window(session, private=bool(request.get("private")))
         return {"status": "ok"}
     elif action == "use_session":
         # После перезапуска окон нет, а имена сохранены в конфиге CLI -
