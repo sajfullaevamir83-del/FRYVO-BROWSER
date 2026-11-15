@@ -1,3 +1,4 @@
+from forge import __version__
 from forge.core.ipc import send_ipc
 from forge.core.search_engines import SearchEngineManager
 from forge.core.history_manager import HistoryManager
@@ -160,7 +161,7 @@ class CommandParser:
         elif cmd_full == "HELP":
             self.cmd_help()
         elif cmd_full == "VERSION":
-            self.term.print("FORGE Browser v0.0.1-alpha")
+            self.term.print(f"FORGE Browser v{__version__}")
         elif cmd_full == "EXIT":
             self.term.print("Exiting FORGE...")
             send_ipc({"action": "exit"})
