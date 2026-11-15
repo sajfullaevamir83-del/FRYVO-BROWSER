@@ -14,6 +14,7 @@ class CommandParser:
         "O": "OPEN",
         "P": "PROFILE",
         "S": "SEARCH",
+        "W": "WORKSPACE",
         "B": "BACK",
         "F": "FORWARD",
         "R": "RELOAD",
@@ -108,6 +109,9 @@ class CommandParser:
 
         # Разворачиваем однобуквенное сокращение в полное имя
         cmd_base = self.TOP_ALIASES.get(cmd_base, cmd_base)
+        # WORKSPACE - новое имя для SESSION; старое SESSION продолжает работать
+        if cmd_base == "WORKSPACE":
+            cmd_base = "SESSION"
 
         cmd_full = cmd_base
         sub_args = args
@@ -193,7 +197,7 @@ class CommandParser:
         idx = int(args.strip())
         url = self.history.get_url(self.sm.active_session, idx)
         if url is None:
-            return self.term.print(f"No history entry #{idx} for session '{self.sm.active_session}'.")
+            return self.term.print(f"No history entry #{idx} for workspace '{self.sm.active_session}'.")
         # record=False - не плодим дубликаты при повторном переходе из истории
         self.cmd_go(url, record=False)
 
@@ -257,9 +261,9 @@ class CommandParser:
 
         self.term.print(
             "FORGE STATUS\n\n"
-            f"  Session: {active}\n"
-            f"  URL:     {url}\n"
-            f"  Engine:  {self.engines.current}"
+            f"  Workspace: {active}\n"
+            f"  URL:       {url}\n"
+            f"  Engine:    {self.engines.current}"
         )
 
     def cmd_help(self):
@@ -288,7 +292,7 @@ Navigation
 
 Search mode
   /FS without a query turns search mode on. The prompt changes to
-  search[session|engine]> and anything you type without /F is searched.
+  search[workspace|engine]> and anything you type without /F is searched.
   Commands still work inside it (/FB, /FES ddg, ...); use /FG to open a URL.
   A bare /F leaves search mode.
 
@@ -298,17 +302,19 @@ Search engines
   /F ENGINE[E] ADD[A] <name> <url>  add an engine; url must contain {q}
   /F ENGINE[E] DEL[D] <name>        remove an engine
 
-History (kept per session, saved to disk)
-  /F HISTORY[Y] LIST[L] [ALL]       show history (ALL: all sessions)
+History (kept per workspace, saved to disk)
+  /F HISTORY[Y] LIST[L] [ALL]       show history (ALL: all workspaces)
   /F HISTORY[Y] GO[G] <number>      open an entry from the list
-  /F HISTORY[Y] CLEAR[C] [ALL]      clear history (ALL: all sessions)
+  /F HISTORY[Y] CLEAR[C] [ALL]      clear history (ALL: all workspaces)
 
-Sessions (type SESSION in full; the letters work only for the subcommand)
-  /F SESSION CREATE[C] <name>       create a session
-  /F SESSION LIST[L]                list sessions
-  /F SESSION USE[U] <name>          switch to a session
-  /F SESSION CLOSE[D] <name>        close a session
-  The active session is shown in the prompt: forge[main]>
+Workspaces (a named browser window with its own page and history)
+  /F WORKSPACE[W] CREATE[C] <name>  create a workspace, e.g. /FWC study
+  /F WORKSPACE[W] LIST[L]           list workspaces
+  /F WORKSPACE[W] USE[U] <name>     switch to a workspace
+  /F WORKSPACE[W] CLOSE[D] <name>   close a workspace
+  Names: Latin letters, digits, - and _ (study, work-2).
+  The active workspace is shown in the prompt: forge[main]>
+  /F SESSION ... still works as the old name for /F WORKSPACE.
 
 Profile (beta)
   /F PROFILE[P]                     show your profile: name, language, search engine
@@ -317,7 +323,7 @@ Profile (beta)
                                     applied to the browser after a restart
 
 System
-  /F STATUS[I]     current session, URL and engine
+  /F STATUS[I]     current workspace, URL and engine
   /F HELP[H]       this help
   /F VERSION[V]    version
   /F EXIT[X]       close FORGE""")

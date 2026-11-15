@@ -44,13 +44,13 @@ class HistoryManager:
     def list_history(self, session, term, args=""):
         entries = self.data.get(session, [])
         if not entries:
-            return term.print(f"No history for session '{session}'.")
+            return term.print(f"No history for workspace '{session}'.")
 
         show_all = args.strip().upper() == "ALL"
         limit = len(entries) if show_all else min(self.DEFAULT_LIST_LIMIT, len(entries))
         start = len(entries) - limit
 
-        term.print(f"History for session '{session}' ({len(entries)} total, most recent last):\n")
+        term.print(f"History for workspace '{session}' ({len(entries)} total, most recent last):\n")
         for i in range(start, len(entries)):
             term.print(f"  {i + 1:>3}  {entries[i]}")
 
@@ -64,9 +64,9 @@ class HistoryManager:
         if session in self.data:
             self.data[session] = []
             self._save()
-        term.print(f"Cleared history for session '{session}'.")
+        term.print(f"Cleared history for workspace '{session}'.")
 
     def clear_all(self, term):
         self.data.clear()
         self._save()
-        term.print("Cleared history for all sessions.")
+        term.print("Cleared history for all workspaces.")

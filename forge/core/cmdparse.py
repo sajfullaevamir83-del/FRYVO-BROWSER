@@ -38,6 +38,12 @@ GROUPS = {
         "a": ("add", "arg"),
         "d": ("del", "arg"),
     }),
+    "w": ("workspace", {
+        "c": ("create", "arg"),
+        "l": ("list", None),
+        "u": ("use", "arg"),
+        "d": ("close", "arg"),
+    }),
     "y": ("history", {
         "l": ("list", "opt"),
         "g": ("go", "arg"),
@@ -48,7 +54,7 @@ GROUPS = {
 # Полные слова имеют приоритет над цепочкой букв: /f help, /f engine set ddg
 FULL_WORDS = {
     "go", "open", "profile", "search", "back", "forward", "reload", "engine",
-    "history", "session", "status", "help", "version", "exit",
+    "history", "session", "workspace", "status", "help", "version", "exit",
 }
 
 _PREFIX = re.compile(r"^/(forge(?=\s|$)|f)", re.IGNORECASE)
