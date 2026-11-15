@@ -1,0 +1,132 @@
+"""Профиль пользователя FORGE (бета): имя и язык страниц.
+
+Хранится в ~/.config/forge/profile.json (или в $XDG_CONFIG_HOME/forge),
+то есть вне проекта и не попадает в git.
+"""
+import json
+import os
+import re
+from pathlib import Path
+
+LANG_NAMES = {
+    "ru": "Русский",
+    "en": "English",
+    "ky": "Кыргызча",
+    "kk": "Қазақша",
+    "uk": "Українська",
+    "de": "Deutsch",
+    "fr": "Français",
+    "es": "Español",
+    "tr": "Türkçe",
+}
+
+_LANG_RE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$")
+
+
+def _config_dir():
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "forge"
+
+
+def normalize_lang(code):
+    """ru, RU, ru_ru -> ru, ru, ru-RU. Бросает ValueError на мусор."""
+    code = code.strip().replace("_", "-")
+    if not _LANG_RE.match(code):
+        raise ValueError("language code looks like: ru, en, ky, ru-RU")
+    parts = code.split("-")
+    parts[0] = parts[0].lower()
+    if len(parts) == 2:
+        region = parts[1]
+        parts[1] = region.upper() if len(region) == 2 else region.title()
+    return "-".join(parts)
+
+
+def build_accept_language(code):
+    """ru -> 'ru,en;q=0.8'; ru-RU -> 'ru-RU,ru;q=0.9,en;q=0.8'."""
+    base = code.split("-")[0]
+    parts = [code]
+    if code != base:
+        parts.append(f"{base};q=0.9")
+    if base != "en":
+        parts.append("en;q=0.8")
+    return ",".join(parts)
+
+
+class ProfileStore:
+    def __init__(self, path=None):
+        self.path = Path(path) if path else _config_dir() / "profile.json"
+        self._data = {}
+        self.load()
+
+    def load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            self._data = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            self._data = {}
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self._data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.path)
+
+    @property
+    def name(self):
+        value = self._data.get("name")
+        if isinstance(value, str) and value:
+            return value
+        return os.environ.get("USER") or "user"
+
+    @property
+    def lang(self):
+        value = self._data.get("lang")
+        return value if isinstance(value, str) and value else None
+
+    def set_name(self, value):
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("name is empty")
+        if len(value) > 32:
+            raise ValueError("name is longer than 32 characters")
+        self._data["name"] = value
+        self.save()
+
+    def set_lang(self, value):
+        if value.strip().lower() in ("auto", "default", "off"):
+            self._data.pop("lang", None)
+        else:
+            self._data["lang"] = normalize_lang(value)
+        self.save()
+
+    def accept_language(self):
+        """Значение заголовка Accept-Language или None (язык не задан)."""
+        return build_accept_language(self.lang) if self.lang else None
+
+    def lang_label(self):
+        if not self.lang:
+            return "auto (system default)"
+        name = LANG_NAMES.get(self.lang.split("-")[0])
+        return f"{self.lang} ({name})" if name else self.lang
+
+    def card(self, engine):
+        title = "FORGE · Profile (beta)"
+        rows = [
+            f"Hello, {self.name}!",
+            "",
+            f"Name      {self.name}",
+            f"Language  {self.lang_label()}",
+            f"Search    {engine}",
+        ]
+        width = max(40, len(title) + 4, *(len(r) + 4 for r in rows))
+        lines = [
+            "╭" + "─" * width + "╮",
+            "│" + title.center(width) + "│",
+            "├" + "─" * width + "┤",
+        ]
+        for row in rows:
+            lines.append("│" + ("  " + row).ljust(width) + "│")
+        lines.append("╰" + "─" * width + "╯")
+        return "\n".join(lines)

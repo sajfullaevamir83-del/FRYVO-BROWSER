@@ -2,6 +2,7 @@ from forge.core.ipc import send_ipc
 from forge.core.search_engines import SearchEngineManager
 from forge.core.history_manager import HistoryManager
 from forge.core.cmdparse import parse as parse_vim, ParseError
+from forge.core.profile import ProfileStore
 
 
 class CommandParser:
@@ -10,6 +11,7 @@ class CommandParser:
     TOP_ALIASES = {
         "G": "GO",
         "O": "OPEN",
+        "P": "PROFILE",
         "S": "SEARCH",
         "B": "BACK",
         "F": "FORWARD",
@@ -49,6 +51,7 @@ class CommandParser:
         self.engines = SearchEngineManager(config)
         self.history = HistoryManager(config)
         self.search_mode = False
+        self.user = ProfileStore()
 
     def prompt(self):
         session = self.sm.active_session
@@ -150,6 +153,8 @@ class CommandParser:
             self.cmd_history_go(sub_args)
         elif cmd_full == "HISTORY_CLEAR":
             self.cmd_history_clear(sub_args)
+        elif cmd_full == "PROFILE":
+            self.cmd_profile(sub_args)
         elif cmd_full == "STATUS":
             self.cmd_status()
         elif cmd_full == "HELP":
@@ -207,6 +212,35 @@ class CommandParser:
             elif action == "reload":
                 self.term.print("Reloaded page.")
 
+    def cmd_profile(self, args):
+        parts = args.split(None, 2)
+        if not parts:
+            self.user.load()
+            self.term.print(self.user.card(self.engines.current))
+            return self.term.print(
+                "Change:  /F PROFILE SET NAME <name>\n"
+                "         /F PROFILE SET LANG <code>   (ru, en, ky, ru-RU; AUTO = system default)"
+            )
+        if parts[0].upper() != "SET" or len(parts) < 3:
+            return self.term.print(
+                "Usage: /F PROFILE | /F PROFILE SET NAME <name> | /F PROFILE SET LANG <code>"
+            )
+        key, value = parts[1].upper(), parts[2]
+        try:
+            if key == "NAME":
+                self.user.set_name(value)
+                self.term.print(f"Name set to: {self.user.name}")
+            elif key in ("LANG", "LANGUAGE"):
+                self.user.set_lang(value)
+                self.term.print(
+                    f"Language set to: {self.user.lang_label()}\n"
+                    "Restart FORGE (/FX, then run it again) to apply it to the browser."
+                )
+            else:
+                self.term.print(f"Unknown profile setting: {parts[1]} (use NAME or LANG)")
+        except ValueError as e:
+            self.term.print(f"Error: {e}")
+
     def cmd_status(self):
         active = self.sm.active_session
         url = "(unknown)"
@@ -228,39 +262,61 @@ class CommandParser:
         )
 
     def cmd_help(self):
-        self.term.print("""FORGE COMMANDS  (prefix: /F, or /FORGE)
-Short letter shown in [brackets] can replace the full word.
-Vim style: no space needed and letters can be chained,
-  e.g. /FX  /FBB  /F3B  /FBR  /FES ddg  /FG example.com
+        self.term.print("""FORGE COMMANDS
+
+How to type a command
+  Start with /F (or /FORGE). The space after it is optional.
+  Every word has a one-letter short form shown in [brackets].
+  Short letters can be chained, and a number repeats a command (vim style):
+
+    /FB            back                  /FBB        back twice
+    /F3B           back 3 times          /FBR        back, then reload
+    /FG site.com   open site.com         /FES ddg    use the ddg engine
+    /FX            exit
+
+  A command that takes an argument (<...>) must be the last one in a chain.
+  Typing a bare address like example.com (no spaces) opens it directly.
 
 Navigation
-  /F GO[G] <url>
-  /F SEARCH[S] <query>       (uses current default search engine)
-  /F SEARCH[S]               (no query: search mode, plain text is a query;
-                              a bare /F leaves the mode)
-  /F BACK[B]
-  /F FORWARD[F]
-  /F RELOAD[R]
+  /F GO[G] <url>            open a page (OPEN[O] works too)
+  /F SEARCH[S] <query>      search with the current engine
+  /F SEARCH[S]              turn search mode on (see below)
+  /F BACK[B]                go back
+  /F FORWARD[F]             go forward
+  /F RELOAD[R]              reload the page
+
+Search mode
+  /FS without a query turns search mode on. The prompt changes to
+  search[session|engine]> and anything you type without /F is searched.
+  Commands still work inside it (/FB, /FES ddg, ...); use /FG to open a URL.
+  A bare /F leaves search mode.
 
 Search engines
-  /F ENGINE[E] LIST[L]
-  /F ENGINE[E] SET[S] <n>          e.g. /F E S ddg
-  /F ENGINE[E] ADD[A] <n> <url>    url must contain {q}
-  /F ENGINE[E] DEL[D] <n>
+  /F ENGINE[E] LIST[L]              show engines
+  /F ENGINE[E] SET[S] <name>        choose the default engine, e.g. /FES ddg
+  /F ENGINE[E] ADD[A] <name> <url>  add an engine; url must contain {q}
+  /F ENGINE[E] DEL[D] <name>        remove an engine
 
-History (per session, saved to disk)
-  /F HISTORY[Y] LIST[L] [ALL]
-  /F HISTORY[Y] GO[G] <n>
-  /F HISTORY[Y] CLEAR[C] [ALL]
+History (kept per session, saved to disk)
+  /F HISTORY[Y] LIST[L] [ALL]       show history (ALL: all sessions)
+  /F HISTORY[Y] GO[G] <number>      open an entry from the list
+  /F HISTORY[Y] CLEAR[C] [ALL]      clear history (ALL: all sessions)
 
-Sessions
-  /F SESSION CREATE[C] <n>
-  /F SESSION LIST[L]
-  /F SESSION USE[U] <n>
-  /F SESSION CLOSE[D] <n>
+Sessions (type SESSION in full; the letters work only for the subcommand)
+  /F SESSION CREATE[C] <name>       create a session
+  /F SESSION LIST[L]                list sessions
+  /F SESSION USE[U] <name>          switch to a session
+  /F SESSION CLOSE[D] <name>        close a session
+  The active session is shown in the prompt: forge[main]>
+
+Profile (beta)
+  /F PROFILE[P]                     show your profile: name, language, search engine
+  /F PROFILE[P] SET NAME <name>     change the name
+  /F PROFILE[P] SET LANG <code>     page language: ru, en, ky, ru-RU (AUTO = system default)
+                                    applied to the browser after a restart
 
 System
-  /F STATUS[I]
-  /F HELP[H]
-  /F VERSION[V]
-  /F EXIT[X]""")
+  /F STATUS[I]     current session, URL and engine
+  /F HELP[H]       this help
+  /F VERSION[V]    version
+  /F EXIT[X]       close FORGE""")

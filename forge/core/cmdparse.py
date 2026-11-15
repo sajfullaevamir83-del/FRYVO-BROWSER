@@ -20,6 +20,7 @@ class ParseError(ValueError):
 COMMANDS = {
     "g": ("go", "arg"),
     "o": ("open", "arg"),
+    "p": ("profile", "opt"),
     "s": ("search", "opt"),
     "b": ("back", None),
     "f": ("forward", None),
@@ -46,7 +47,7 @@ GROUPS = {
 
 # Полные слова имеют приоритет над цепочкой букв: /f help, /f engine set ddg
 FULL_WORDS = {
-    "go", "open", "search", "back", "forward", "reload", "engine",
+    "go", "open", "profile", "search", "back", "forward", "reload", "engine",
     "history", "session", "status", "help", "version", "exit",
 }
 
