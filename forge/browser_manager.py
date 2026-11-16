@@ -4,7 +4,8 @@ import re
 import threading
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
+from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
+from PyQt6.QtGui import QKeySequence, QShortcut
 from forge.core.profile import ProfileStore
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer
 from forge.core.ipc import start_ipc_server
@@ -25,6 +26,17 @@ _shared_profile = None
 # Профили приватных пространств. Держим ссылки, пока жива страница:
 # в Qt профиль нельзя удалять раньше страницы.
 _private_profiles = set()
+
+
+def apply_browser_defaults(profile):
+    """Настройки, общие для обычного и приватного профиля."""
+    # Многие сайты (WhatsApp Web и др.) отказываются работать, если в
+    # User-Agent есть слово QtWebEngine. Убираем его: версия Chrome остаётся
+    # настоящей, меняется только это слово.
+    ua = profile.httpUserAgent()
+    cleaned = re.sub(r"\s*QtWebEngine/[\d.]+", "", ua)
+    if cleaned != ua:
+        profile.setHttpUserAgent(cleaned)
 
 
 def _release_private_profile(profile):
@@ -59,6 +71,7 @@ def get_shared_profile():
     # Родитель - QApplication, чтобы профиль жил дольше любого окна
     # (в Qt страницы должны удаляться раньше своего профиля).
     profile = QWebEngineProfile("default", app)
+    apply_browser_defaults(profile)
     lang_header = ProfileStore().accept_language()
     if lang_header:
         profile.setHttpAcceptLanguage(lang_header)
@@ -82,6 +95,7 @@ class SessionWindow(QMainWindow):
             # (логины) тут не используется; язык страниц применяется.
             self.profile = QWebEngineProfile()
             _private_profiles.add(self.profile)
+            apply_browser_defaults(self.profile)
             lang_header = ProfileStore().accept_language()
             if lang_header:
                 self.profile.setHttpAcceptLanguage(lang_header)
@@ -90,6 +104,15 @@ class SessionWindow(QMainWindow):
             self.profile = get_shared_profile()
 
         self.page = QWebEnginePage(self.profile, self)
+
+        # Полный экран: кнопка на странице (YouTube и др.) и клавиша F11
+        self._fs_was_full = False
+        self.page.settings().setAttribute(
+            QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
+        )
+        self.page.fullScreenRequested.connect(self._on_fullscreen_requested)
+        QShortcut(QKeySequence(Qt.Key.Key_F11), self).activated.connect(self.toggle_fullscreen)
+
         if private:
             self.page.destroyed.connect(
                 lambda *_, p=self.profile: _release_private_profile(p)
@@ -97,6 +120,21 @@ class SessionWindow(QMainWindow):
         self.view = QWebEngineView(self)
         self.view.setPage(self.page)
         self.setCentralWidget(self.view)
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def _on_fullscreen_requested(self, request):
+        """Страница просит полный экран (кнопка в плеере) или выход из него (Esc)."""
+        request.accept()
+        if request.toggleOn():
+            self._fs_was_full = self.isFullScreen()
+            self.showFullScreen()
+        elif not self._fs_was_full:
+            self.showNormal()
 
     def navigate(self, url):
         qurl = QUrl(url)
