@@ -1,7 +1,16 @@
+import json
+import os
+from pathlib import Path
+
+from forge.core.paths import profile_data_dir
+
+
 class HistoryManager:
     """
-    История переходов по каждой сессии. Хранится в общем конфиге под
-    ключом "history": {"<session>": ["url1", "url2", ...]}.
+    История переходов по каждому рабочему пространству. Хранится в данных
+    профиля пользователя (~/.local/share/forge/profiles/default/history.json),
+    то есть вне папки проекта и не попадает в git:
+    {"<пространство>": ["url1", "url2", ...]}.
 
     Записывает только то, что реально было выполнено командой /F GO,
     /F OPEN или /F SEARCH из терминала - переходы по ссылкам внутри
@@ -12,15 +21,68 @@ class HistoryManager:
     MAX_PER_SESSION = 500
     DEFAULT_LIST_LIMIT = 20
 
-    def __init__(self, config=None):
+    def __init__(self, config=None, path=None):
         self.config = config
-        self.data = {}
-        if config is not None:
-            self.data = config.data.setdefault("history", {})
+        self.path = Path(path) if path else profile_data_dir() / "history.json"
+        existed = self.path.exists()
+        self.data = self._load()
+        if not existed:
+            self._migrate_from_config()
+
+    # ---------- хранение ----------
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            # Файл повреждён: не затираем его, а откладываем в сторону
+            try:
+                os.replace(self.path, self.path.with_name(self.path.name + ".bad"))
+            except OSError:
+                pass
+            return {}
+        return self._clean(raw)
+
+    @staticmethod
+    def _clean(raw):
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(name): [u for u in urls if isinstance(u, str)]
+            for name, urls in raw.items()
+            if isinstance(urls, list)
+        }
+
+    def _migrate_from_config(self):
+        """Старая версия хранила историю в config.json: переносим один раз."""
+        if self.config is None:
+            return
+        legacy = self._clean(self.config.data.get("history"))
+        if not legacy:
+            return
+        self.data = legacy
+        if self._write():
+            # Из конфига убираем только после успешной записи нового файла
+            del self.config.data["history"]
+            self.config.save()
+
+    def _write(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, self.path)
+            return True
+        except OSError:
+            # Не роняем браузер из-за диска: в худшем случае не сохранится
+            return False
 
     def _save(self):
-        if self.config is not None:
-            self.config.save()
+        self._write()
 
     def record(self, session, url):
         if not session or not url:
