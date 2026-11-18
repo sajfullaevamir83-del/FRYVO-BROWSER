@@ -7,7 +7,7 @@ from forge.core.ipc import send_ipc, SOCK_PATH
 from forge.core.command_parser import CommandParser
 from forge.core.session_manager import SessionManager
 from forge.core.config import ConfigStore
-from forge.core import colors
+from forge.core import colors, inputline
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
 # only GNU Readline does. Importing it patches input() to support
@@ -85,6 +85,9 @@ BANNER = [
 
 
 class Terminal:
+    # Читалка с подсветкой ввода (inputline.create_reader) или None
+    reader = None
+
     def print(self, text):
         # Ошибки, ссылки, активное пространство и т.п. подсвечиваются сами
         print(colors.decorate(text))
@@ -93,9 +96,11 @@ class Terminal:
         """Вывод без автоподсветки (текст уже раскрашен)."""
         print(text)
 
-    def read(self, prompt="forge> "):
+    def read(self, parser):
         try:
-            return input(prompt)
+            if self.reader is not None:
+                return self.reader(parser.prompt_parts())
+            return input(parser.prompt())
         except EOFError:
             return "/F EXIT"
 
@@ -112,6 +117,8 @@ def main():
     config = ConfigStore()
     session_manager = SessionManager(config)
     parser = CommandParser(session_manager, term, config)
+    # Подсветка набираемой команды; без prompt_toolkit остаётся обычный input()
+    term.reader = inputline.create_reader(lambda: parser.search_mode)
     term.print_raw(
         f"\n Session: {colors.paint(session_manager.active_session, 'cyan')}"
         f"\n Status:  {colors.paint('Ready', 'green')}\n"
@@ -119,7 +126,7 @@ def main():
 
     while True:
         try:
-            cmd = term.read(parser.prompt())
+            cmd = term.read(parser)
             if not cmd:
                 continue
             parser.parse(cmd)

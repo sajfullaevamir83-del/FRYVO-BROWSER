@@ -58,22 +58,26 @@ class CommandParser:
         self.search_mode = False
         self.user = ProfileStore()
 
-    def prompt(self):
+    def prompt_parts(self):
+        """Приглашение как список (цвет, текст) - для любого способа ввода."""
         session = self.sm.active_session
         private = self.sm.is_private(session)
         name = f"private:{session}" if private else session
         name_style = "magenta" if private else "cyan"
-        c = colors.rl
         if self.search_mode:
-            return (
-                c("search", "yellow") + c("[", "dim") + c(name, name_style)
-                + c("|", "dim") + c(self.engines.current, "green")
-                + c("]", "dim") + c("> ", "yellow")
-            )
-        return (
-            c("forge", "orange") + c("[", "dim") + c(name, name_style)
-            + c("]", "dim") + c("> ", "orange")
-        )
+            return [
+                ("yellow", "search"), ("dim", "["), (name_style, name), ("dim", "|"),
+                ("green", self.engines.current),
+                ("dim", "]"), ("yellow", "> "),
+            ]
+        return [
+            ("orange", "forge"), ("dim", "["), (name_style, name),
+            ("dim", "]"), ("orange", "> "),
+        ]
+
+    def prompt(self):
+        """Строка для обычного input() (с readline)."""
+        return "".join(colors.rl(text, style) for style, text in self.prompt_parts())
 
     def parse(self, raw_input):
         raw_input = raw_input.strip()
