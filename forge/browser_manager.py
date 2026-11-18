@@ -28,17 +28,6 @@ _shared_profile = None
 _private_profiles = set()
 
 
-def apply_browser_defaults(profile):
-    """Настройки, общие для обычного и приватного профиля."""
-    # Многие сайты (WhatsApp Web и др.) отказываются работать, если в
-    # User-Agent есть слово QtWebEngine. Убираем его: версия Chrome остаётся
-    # настоящей, меняется только это слово.
-    ua = profile.httpUserAgent()
-    cleaned = re.sub(r"\s*QtWebEngine/[\d.]+", "", ua)
-    if cleaned != ua:
-        profile.setHttpUserAgent(cleaned)
-
-
 def _release_private_profile(profile):
     _private_profiles.discard(profile)
     profile.deleteLater()
@@ -71,7 +60,6 @@ def get_shared_profile():
     # Родитель - QApplication, чтобы профиль жил дольше любого окна
     # (в Qt страницы должны удаляться раньше своего профиля).
     profile = QWebEngineProfile("default", app)
-    apply_browser_defaults(profile)
     lang_header = ProfileStore().accept_language()
     if lang_header:
         profile.setHttpAcceptLanguage(lang_header)
@@ -95,7 +83,6 @@ class SessionWindow(QMainWindow):
             # (логины) тут не используется; язык страниц применяется.
             self.profile = QWebEngineProfile()
             _private_profiles.add(self.profile)
-            apply_browser_defaults(self.profile)
             lang_header = ProfileStore().accept_language()
             if lang_header:
                 self.profile.setHttpAcceptLanguage(lang_header)
@@ -182,6 +169,9 @@ class SessionWindow(QMainWindow):
 
 
 app = QApplication(sys.argv)
+# Демон живёт, пока его не закроют командой exit: можно закрыть даже последнее
+# рабочее пространство, и браузер не завершится сам.
+app.setQuitOnLastWindowClosed(False)
 windows = {}
 
 
@@ -192,9 +182,8 @@ def create_window(name, private=False):
     return windows[name]
 
 
-# The default/always-present session. Created here, on the main thread,
-# before the event loop starts - this one is not created lazily.
-create_window("main")
+# Окна создаются по требованию (go / use_session / create_session), поэтому
+# любое пространство, в том числе main, можно закрыть.
 
 
 def handle_ipc_main_thread(request):
@@ -247,6 +236,13 @@ def handle_ipc_main_thread(request):
                 url = "New Tab"
             info.append({"name": name, "url": url})
         return {"status": "ok", "sessions": info}
+    elif action == "clear_logins":
+        # Выход из всех аккаунтов: куки и кеш общего профиля
+        profile = get_shared_profile()
+        profile.cookieStore().deleteAllCookies()
+        profile.clearHttpCache()
+        profile.clearAllVisitedLinks()
+        return {"status": "ok"}
     elif action == "exit":
         for win in list(windows.values()):
             win.hide()

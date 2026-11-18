@@ -49,6 +49,7 @@ GROUPS = {
         "l": ("list", "opt"),
         "g": ("go", "arg"),
         "c": ("clear", "opt"),
+        "d": ("del", "arg"),
     }),
 }
 

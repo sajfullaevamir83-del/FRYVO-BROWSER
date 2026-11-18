@@ -103,6 +103,14 @@ class HistoryManager:
             return None
         return entries[index - 1]
 
+    def delete_entry(self, session, index, term):
+        entries = self.data.get(session, [])
+        if index < 1 or index > len(entries):
+            return term.print(f"No history entry #{index} for workspace '{session}'.")
+        url = entries.pop(index - 1)
+        self._save()
+        term.print(f"Deleted #{index}: {url}")
+
     def list_history(self, session, term, args=""):
         entries = self.data.get(session, [])
         if not entries:

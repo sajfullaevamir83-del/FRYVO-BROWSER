@@ -20,12 +20,9 @@ class SessionManager:
             saved_sessions = config.data.get("sessions")
             saved_active = config.data.get("active_session")
 
-        if saved_sessions:
-            self.sessions = list(saved_sessions)
-            if "main" not in self.sessions:
-                self.sessions.insert(0, "main")
-        else:
-            self.sessions = ["main"]
+        # main больше не обязателен: его, как и любое пространство, можно
+        # закрыть. Если пространств нет совсем, заводим main заново.
+        self.sessions = [s for s in (saved_sessions or []) if isinstance(s, str)] or ["main"]
 
         if saved_active in self.sessions:
             self.active_session = saved_active
@@ -110,13 +107,26 @@ class SessionManager:
     def list_sessions(self, term):
         res = send_ipc({"action": "get_sessions_info"})
         if res.get("status") == "ok":
+            urls = {s["name"]: s["url"] for s in res["sessions"]}
             term.print("Workspaces:\n")
-            for s in res["sessions"]:
-                active = "●" if s["name"] == self.active_session else " "
-                tag = "  (private)" if s["name"] in self.private else ""
-                term.print(f"{active} {s['name']:<12} {s['url']}{tag}")
+            for name in self.sessions:
+                active = "●" if name == self.active_session else " "
+                tag = "  (private)" if name in self.private else ""
+                term.print(f"{active} {name:<12} {urls.get(name, 'New Tab')}{tag}")
         else:
             term.print(f"Failed to fetch workspace info: {res.get('msg')}")
+
+    def _pick_next(self, closing):
+        """Куда перейти, когда закрывают активное пространство."""
+        others = [s for s in self.sessions if s != closing]
+        if not others:
+            return None
+        if self._last_normal in others:
+            return self._last_normal
+        for s in others:
+            if s not in self.private:
+                return s
+        return others[0]
 
     def close(self, name, term):
         if not name:
@@ -124,26 +134,46 @@ class SessionManager:
         if name not in self.sessions:
             return term.print(f"Error: Workspace '{name}' not found.")
 
-        if name == self.active_session:
-            if name not in self.private:
-                return term.print("Error: Cannot close the active workspace.")
-            # Закрываем активное приватное: сначала возвращаемся в обычное
-            back = self._last_normal if self._last_normal in self.sessions else "main"
-            res = send_ipc({"action": "use_session", "session": back})
-            if res.get("status") != "ok":
-                return term.print(f"IPC Error: {res.get('msg')}")
-            self.active_session = back
-            term.print(f"Switched to workspace: {back}")
+        was_active = name == self.active_session
+        was_private = name in self.private
+
+        # Активное пространство тоже можно закрыть: сначала уходим в другое
+        target = None
+        if was_active:
+            target = self._pick_next(name)
+            if target is not None:
+                res = send_ipc({"action": "use_session", "session": target})
+                if res.get("status") != "ok":
+                    return term.print(f"IPC Error: {res.get('msg')}")
 
         res = send_ipc({"action": "close_session", "session": name})
-        if res.get("status") == "ok":
-            was_private = name in self.private
-            self.sessions.remove(name)
-            self.private.discard(name)
-            self._save()
-            if was_private:
-                term.print(f"Closed private workspace: {name} (everything in it is wiped)")
-            else:
-                term.print(f"Closed workspace: {name}")
+        if res.get("status") != "ok":
+            return term.print(f"IPC Error: {res.get('msg')}")
+
+        self.sessions.remove(name)
+        self.private.discard(name)
+
+        # Обычное пространство должно оставаться всегда: если закрыли
+        # последнее, main появляется заново (пустой, окно откроется при первом переходе).
+        if not any(s not in self.private for s in self.sessions):
+            self.sessions.insert(0, "main")
+            if was_active and target is None:
+                target = "main"
+
+        if was_active:
+            self.active_session = target
+        if self._last_normal not in self.sessions or self._last_normal in self.private:
+            normal = [s for s in self.sessions if s not in self.private]
+            self._last_normal = normal[0]
+        if self.active_session not in self.private:
+            self._last_normal = self.active_session
+        self._save()
+
+        if was_private:
+            term.print(f"Closed private workspace: {name} (everything in it is wiped)")
+        elif was_active and target == name:
+            term.print(f"Reset workspace: {name} (the last workspace cannot disappear)")
         else:
-            term.print(f"IPC Error: {res.get('msg')}")
+            term.print(f"Closed workspace: {name}")
+        if was_active and target != name:
+            term.print(f"Switched to workspace: {self.active_session}")

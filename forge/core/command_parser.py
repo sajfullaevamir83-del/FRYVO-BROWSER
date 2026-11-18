@@ -45,6 +45,7 @@ class CommandParser:
         "L": "LIST",
         "G": "GO",
         "C": "CLEAR",
+        "D": "DEL",
     }
 
     def __init__(self, session_manager, terminal, config=None):
@@ -163,6 +164,8 @@ class CommandParser:
             self.cmd_history_go(sub_args)
         elif cmd_full == "HISTORY_CLEAR":
             self.cmd_history_clear(sub_args)
+        elif cmd_full == "HISTORY_DEL":
+            self.cmd_history_del(sub_args)
         elif cmd_full == "PROFILE":
             self.cmd_profile(sub_args)
         elif cmd_full == "STATUS":
@@ -220,10 +223,38 @@ class CommandParser:
         self.cmd_go(url, record=False)
 
     def cmd_history_clear(self, args):
-        if args.strip().upper() == "ALL":
+        arg = args.strip()
+        if arg.upper() == "ALL":
             self.history.clear_all(self.term)
+        elif arg:
+            # История любого пространства по имени, в том числе уже закрытого
+            if arg in self.sm.private:
+                self.term.print("Private workspaces keep no history.")
+            elif arg not in self.sm.sessions and arg not in self.history.data:
+                self.term.print(f"No workspace or history named '{arg}'.")
+            else:
+                self.history.clear(arg, self.term)
         elif not self._private_no_history():
             self.history.clear(self.sm.active_session, self.term)
+
+    def cmd_history_del(self, args):
+        parts = args.split()
+        if not parts or not parts[0].isdigit():
+            return self.term.print("Usage: /F HISTORY DEL <number> [workspace]  (numbers: /F HISTORY LIST)")
+        ws = parts[1] if len(parts) > 1 else self.sm.active_session
+        if ws in self.sm.private:
+            return self.term.print("Private workspaces keep no history.")
+        self.history.delete_entry(ws, int(parts[0]), self.term)
+
+    def cmd_logout(self):
+        res = send_ipc({"action": "clear_logins"})
+        if res.get("status") == "ok":
+            self.term.print(
+                "Signed out of all sites: cookies and cache of the profile are cleared.\n"
+                "Reload open pages. Some sites also keep data in local storage and may remember you."
+            )
+        else:
+            self.term.print(f"Browser Error: {res.get('msg')}")
 
     def send_nav(self, action):
         res = send_ipc({"action": action, "session": self.sm.active_session})
@@ -237,12 +268,15 @@ class CommandParser:
 
     def cmd_profile(self, args):
         parts = args.split(None, 2)
+        if parts and parts[0].upper() == "LOGOUT":
+            return self.cmd_logout()
         if not parts:
             self.user.load()
             self.term.print(self.user.card(self.engines.current))
             return self.term.print(
                 "Change:  /F PROFILE SET NAME <name>\n"
-                "         /F PROFILE SET LANG <code>   (ru, en, ky, ru-RU; AUTO = system default)"
+                "         /F PROFILE SET LANG <code>   (ru, en, ky, ru-RU; AUTO = system default)\n"
+                "         /F PROFILE LOGOUT            (sign out of all sites)"
             )
         if parts[0].upper() != "SET" or len(parts) < 3:
             return self.term.print(
@@ -324,14 +358,14 @@ Search engines
 History (kept per workspace, saved to disk)
   /F HISTORY[Y] LIST[L] [ALL]       show history (ALL: all workspaces)
   /F HISTORY[Y] GO[G] <number>      open an entry from the list
-  /F HISTORY[Y] CLEAR[C] [ALL]      clear history (ALL: all workspaces)
+  /F HISTORY[Y] DEL[D] <n> [name]   delete one entry (number from the list)\n  /F HISTORY[Y] CLEAR[C] [name|ALL] clear history of a workspace (default: current) or ALL
 
 Workspaces (a named browser window with its own page and history)
   /F WORKSPACE[W] CREATE[C] <name>  create a workspace, e.g. /FWC study
   /F WORKSPACE[W] PRIVATE[P] [name] create a private workspace, e.g. /FWP
   /F WORKSPACE[W] LIST[L]           list workspaces
   /F WORKSPACE[W] USE[U] <name>     switch to a workspace
-  /F WORKSPACE[W] CLOSE[D] <name>   close a workspace
+  /F WORKSPACE[W] CLOSE[D] <name>   close a workspace (the current one too)
   Names: Latin letters, digits, - and _ (study, work-2).
   The active workspace is shown in the prompt: forge[main]>
   Private workspace: its own cookies and logins (not the profile's), no
@@ -343,6 +377,7 @@ Profile (beta)
   /F PROFILE[P] SET NAME <name>     change the name
   /F PROFILE[P] SET LANG <code>     page language: ru, en, ky, ru-RU (AUTO = system default)
                                     applied to the browser after a restart
+  /F PROFILE[P] LOGOUT              sign out of all sites (clears cookies and cache)
 
 System
   /F STATUS[I]     current workspace, URL and engine
