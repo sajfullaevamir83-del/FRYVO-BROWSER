@@ -4,6 +4,7 @@ from forge.core.search_engines import SearchEngineManager
 from forge.core.history_manager import HistoryManager
 from forge.core.cmdparse import parse as parse_vim, ParseError
 from forge.core.profile import ProfileStore
+from forge.core import colors
 
 
 class CommandParser:
@@ -59,11 +60,20 @@ class CommandParser:
 
     def prompt(self):
         session = self.sm.active_session
-        if self.sm.is_private(session):
-            session = f"private:{session}"
+        private = self.sm.is_private(session)
+        name = f"private:{session}" if private else session
+        name_style = "magenta" if private else "cyan"
+        c = colors.rl
         if self.search_mode:
-            return f"search[{session}|{self.engines.current}]> "
-        return f"forge[{session}]> "
+            return (
+                c("search", "yellow") + c("[", "dim") + c(name, name_style)
+                + c("|", "dim") + c(self.engines.current, "green")
+                + c("]", "dim") + c("> ", "yellow")
+            )
+        return (
+            c("forge", "orange") + c("[", "dim") + c(name, name_style)
+            + c("]", "dim") + c("> ", "orange")
+        )
 
     def parse(self, raw_input):
         raw_input = raw_input.strip()
@@ -320,7 +330,9 @@ class CommandParser:
         )
 
     def cmd_help(self):
-        self.term.print("""FORGE COMMANDS
+        # Справка печатается уже раскрашенной, без автоподсветки
+        out = getattr(self.term, "print_raw", self.term.print)
+        out(colors.highlight_help("""FORGE COMMANDS
 
 How to type a command
   Start with /F (or /FORGE). The space after it is optional.
@@ -383,4 +395,4 @@ System
   /F STATUS[I]     current workspace, URL and engine
   /F HELP[H]       this help
   /F VERSION[V]    version
-  /F EXIT[X]       close FORGE""")
+  /F EXIT[X]       close FORGE"""))

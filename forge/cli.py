@@ -7,6 +7,7 @@ from forge.core.ipc import send_ipc, SOCK_PATH
 from forge.core.command_parser import CommandParser
 from forge.core.session_manager import SessionManager
 from forge.core.config import ConfigStore
+from forge.core import colors
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
 # only GNU Readline does. Importing it patches input() to support
@@ -75,8 +76,21 @@ def ensure_browser_manager():
     return False
 
 
+BANNER = [
+    "╭──────────────────────────────────────────────────────────────╮",
+    "│                         FORGE                                │",
+    "│                  Terminal Web Browser                        │",
+    "╰──────────────────────────────────────────────────────────────╯",
+]
+
+
 class Terminal:
     def print(self, text):
+        # Ошибки, ссылки, активное пространство и т.п. подсвечиваются сами
+        print(colors.decorate(text))
+
+    def print_raw(self, text):
+        """Вывод без автоподсветки (текст уже раскрашен)."""
         print(text)
 
     def read(self, prompt="forge> "):
@@ -88,11 +102,8 @@ class Terminal:
 
 def main():
     term = Terminal()
-    term.print("╭──────────────────────────────────────────────────────────────╮")
-    term.print("│                         FORGE                                │")
-    term.print("│                  Terminal Web Browser                        │")
-    term.print("╰──────────────────────────────────────────────────────────────╯")
-    term.print("\n Session: main\n Status:  Ready\n")
+    for line in BANNER:
+        term.print_raw(colors.paint(line, "orange"))
 
     if not ensure_browser_manager():
         term.print("Error: Failed to start Browser Manager Daemon. (Is PyQt6 installed?)")
@@ -101,6 +112,10 @@ def main():
     config = ConfigStore()
     session_manager = SessionManager(config)
     parser = CommandParser(session_manager, term, config)
+    term.print_raw(
+        f"\n Session: {colors.paint(session_manager.active_session, 'cyan')}"
+        f"\n Status:  {colors.paint('Ready', 'green')}\n"
+    )
 
     while True:
         try:

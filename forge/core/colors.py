@@ -1,0 +1,127 @@
+"""Цвета и подсветка для терминала FORGE.
+
+Цвета включаются, только если вывод идёт в настоящий терминал. Отключить:
+NO_COLOR=1 (общепринятый способ) или FORGE_COLOR=0. В файл и в пайп
+цвета не попадают.
+"""
+import os
+import re
+import sys
+
+
+def _enabled():
+    if os.environ.get("NO_COLOR") or os.environ.get("FORGE_COLOR") == "0":
+        return False
+    if os.environ.get("TERM") == "dumb":
+        return False
+    return sys.stdout.isatty()
+
+
+ENABLED = _enabled()
+
+# Для приглашения ввода (prompt) readline должен знать, какие символы
+# невидимые: их оборачивают в \001 ... \002. Без readline так делать нельзя.
+try:
+    import readline  # noqa: F401
+    _HAS_READLINE = True
+except ImportError:
+    _HAS_READLINE = False
+
+RESET = "\033[0m"
+
+# Палитра: фирменный ember-оранжевый + спокойные цвета для остального
+STYLES = {
+    "orange": "1;38;5;208",   # команды, заголовки, логотип
+    "green": "38;5;78",       # короткие буквы, активное, успех
+    "cyan": "38;5;80",        # <аргументы>, имя пространства
+    "yellow": "38;5;221",     # названия команд, подсказки
+    "red": "1;38;5;203",      # ошибки
+    "magenta": "38;5;177",    # приватное
+    "blue": "4;38;5;75",      # ссылки
+    "dim": "2",               # необязательное, номера
+}
+
+
+def paint(text, style):
+    if not ENABLED or not text:
+        return text
+    return f"\033[{STYLES[style]}m{text}{RESET}"
+
+
+def rl(text, style):
+    """Как paint, но безопасно для prompt в input() с readline."""
+    if not ENABLED or not text:
+        return text
+    start, end = f"\033[{STYLES[style]}m", RESET
+    if _HAS_READLINE:
+        start, end = f"\001{start}\002", f"\001{end}\002"
+    return f"{start}{text}{end}"
+
+
+# ---------- обычный вывод ----------
+_ERR = re.compile(r"^(Error|IPC Error|Browser Error|Unknown|Invalid|Missing argument|Failed)")
+_URL = re.compile(r"https?://[^\s)]+")
+_NUMBERED = re.compile(r"^(\s+\d+)(\s{2})(\S.*)$")
+
+
+def _decorate_line(line):
+    if _ERR.match(line):
+        return paint(line, "red")
+    if line.startswith("Usage:"):
+        return paint("Usage:", "yellow") + line[len("Usage:"):]
+    m = _NUMBERED.match(line)
+    if m:  # строки истории: "   12  https://..."
+        line = paint(m.group(1), "dim") + m.group(2) + m.group(3)
+    line = _URL.sub(lambda mm: paint(mm.group(0), "blue"), line)
+    if line.startswith("● "):
+        line = paint("●", "green") + line[1:]
+    return line.replace("(private)", paint("(private)", "magenta"))
+
+
+def decorate(text):
+    if not ENABLED:
+        return text
+    return "\n".join(_decorate_line(line) for line in text.split("\n"))
+
+
+# ---------- справка ----------
+_HELP_TOKEN = re.compile(
+    r"""
+    (?P<cmd>/F(?:ORGE)?[A-Za-z0-9]*)   # /F, /FORGE, /FBB, /F3B
+  | (?P<key>\[[A-Z]\])                 # [B] - короткая буква
+  | (?P<arg><[^>\n]+>)                 # <url>
+  | (?P<opt>\[[^\]\n]*\])              # [ALL], [name] - необязательное
+  | (?P<word>\b[A-Z]{2,}\b)            # GO, SEARCH - названия команд
+    """,
+    re.X,
+)
+_NOT_COMMANDS = {"URL", "OK", "RU", "FORGE"}
+
+
+def highlight_help(text):
+    out = []
+    for line in text.split("\n"):
+        if not line.strip():
+            out.append(line)
+            continue
+        if not line.startswith(" "):  # заголовок раздела
+            out.append(paint(line, "orange"))
+            continue
+        has_cmd = "/F" in line
+
+        def repl(m, has_cmd=has_cmd):
+            kind, s = m.lastgroup, m.group(0)
+            if kind == "cmd":
+                return paint(s, "orange")
+            if kind == "key":
+                return paint(s, "green")
+            if kind == "arg":
+                return paint(s, "cyan")
+            if kind == "opt":
+                return paint(s, "dim")
+            if has_cmd and s not in _NOT_COMMANDS:
+                return paint(s, "yellow")
+            return s
+
+        out.append(_HELP_TOKEN.sub(repl, line))
+    return "\n".join(out)
