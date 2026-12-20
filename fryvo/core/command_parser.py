@@ -87,8 +87,8 @@ class CommandParser:
                 ("dim", "]"), ("yellow", "> "),
             ]
         return [
-            ("orange", "fryvo"), ("dim", "["), (name_style, name),
-            ("dim", "]"), ("orange", "> "),
+            ("green", "fryvo"), ("dim", "["), (name_style, name),
+            ("dim", "]"), ("green", "> "),
         ]
 
     def prompt(self):

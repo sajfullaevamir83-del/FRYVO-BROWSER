@@ -36,26 +36,25 @@ _FULL_GROUPS = {"engine": "e", "history": "y", "workspace": "w", "session": "w"}
 
 HISTORY_FILE = os.path.expanduser("~/.local/state/fryvo/history_input")
 
-# Те же цвета, что и в colors.py, в формате prompt_toolkit
+# Те же яркие цвета, что и в colors.py, в формате prompt_toolkit
 PT_STYLE = {
-    "prefix": "bold #ff8700",
-    "word": "#ffd75f",
-    "group": "bold #ffd75f",
-    "key": "bold #5fd787",
-    "count": "#d787ff",
-    "arg": "#5fd7d7",
+    "prefix": "bold #5fff87",
+    "word": "#5fff87",
+    "group": "bold #5fff87",
+    "key": "bold #5fff87",
+    "count": "#ff5fff",
+    "arg": "#5fd7ff",
     "url": "underline #5fafff",
-    "error": "underline #ff5f5f",
+    "error": "bold #ff5f5f",
 }
 PT_PROMPT = {
-    "orange": "bold #ff8700",
-    "green": "#5fd787",
-    "cyan": "#5fd7d7",
-    "yellow": "#ffd75f",
+    "green": "bold #5fff87",
+    "cyan": "#5fd7ff",
+    "yellow": "bold #ffff5f",
     "red": "bold #ff5f5f",
-    "magenta": "#d787ff",
+    "magenta": "#ff5fff",
     "blue": "underline #5fafff",
-    "dim": "#808080",
+    "dim": "#8a8a8a",
 }
 
 

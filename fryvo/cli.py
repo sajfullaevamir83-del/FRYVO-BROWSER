@@ -124,7 +124,7 @@ class Terminal:
 def main():
     term = Terminal()
     for line in BANNER:
-        term.print_raw(colors.paint(line, "orange"))
+        term.print_raw(colors.paint(line, "green"))
 
     if not ensure_browser_manager():
         term.print("Error: Failed to start Browser Manager Daemon. (Is PyQt6 installed?)")

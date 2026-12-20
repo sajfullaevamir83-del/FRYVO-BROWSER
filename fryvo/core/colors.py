@@ -45,16 +45,15 @@ except ImportError:
 
 RESET = "\033[0m"
 
-# Палитра: фирменный ember-оранжевый + спокойные цвета для остального
+# Яркие фиксированные оттенки (256 цветов), чтобы не зависеть от темы терминала.
 STYLES = {
-    "orange": "1;38;5;208",   # команды, заголовки, логотип
-    "green": "38;5;78",       # короткие буквы, активное, успех
-    "cyan": "38;5;80",        # <аргументы>, имя пространства
-    "yellow": "38;5;221",     # названия команд, подсказки
-    "red": "1;38;5;203",      # ошибки
-    "magenta": "38;5;177",    # приватное
-    "blue": "4;38;5;75",      # ссылки
-    "dim": "2",               # необязательное, номера
+    "green": "1;38;5;84",     # #5fff87 верные команды, активное, успех
+    "cyan": "38;5;81",        # #5fd7ff <аргументы>, имя пространства
+    "yellow": "1;38;5;227",   # #ffff5f заголовки, названия команд, подсказки
+    "red": "1;38;5;203",      # #ff5f5f ошибки и неверный ввод
+    "magenta": "38;5;207",    # #ff5fff приватное
+    "blue": "4;38;5;75",      # #5fafff ссылки
+    "dim": "38;5;245",        # #8a8a8a необязательное, номера
 }
 
 
@@ -121,14 +120,14 @@ def highlight_help(text):
             out.append(line)
             continue
         if not line.startswith(" "):  # заголовок раздела
-            out.append(paint(line, "orange"))
+            out.append(paint(line, "yellow"))
             continue
         has_cmd = "/F" in line
 
         def repl(m, has_cmd=has_cmd):
             kind, s = m.lastgroup, m.group(0)
             if kind == "cmd":
-                return paint(s, "orange")
+                return paint(s, "green")
             if kind == "key":
                 return paint(s, "green")
             if kind == "arg":
