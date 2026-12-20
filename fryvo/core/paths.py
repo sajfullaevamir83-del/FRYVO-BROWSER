@@ -82,6 +82,10 @@ def daemon_log_path():
     return state_home() / "daemon.log"
 
 
+def daemon_lock_path():
+    return state_home() / "daemon.lock"
+
+
 def readline_history_path():
     return state_home() / "history"
 

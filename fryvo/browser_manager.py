@@ -34,10 +34,12 @@ from fryvo.core.history_manager import HistoryManager
 from fryvo.core.url_detect import normalize_url
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer, QStandardPaths
 from fryvo.core.ipc import start_ipc_server
+from fryvo.core.lock import FileLock, LockHeldError
 from fryvo.core.paths import (
     browser_profile_dir,
     legacy_session_dir,
     daemon_log_path,
+    daemon_lock_path,
     workspaces_state_path,
 )
 
@@ -626,14 +628,26 @@ def handle_ipc(request):
 
 
 def main():
-    setup_logging()
+    lock = FileLock(daemon_lock_path())
     try:
-        start_ipc_server(handle_ipc)
-        code = app.exec()
-    except Exception:
-        log.exception("Daemon crashed")
-        raise
-    log.info("Daemon exited with code %s", code)
+        lock.acquire(blocking=False)
+    except LockHeldError:
+        setup_logging()
+        log.error(
+            "Another FRYVO daemon is already running (lock: %s)", lock.path
+        )
+        sys.exit(1)
+    try:
+        setup_logging()
+        try:
+            start_ipc_server(handle_ipc)
+            code = app.exec()
+        except Exception:
+            log.exception("Daemon crashed")
+            raise
+        log.info("Daemon exited with code %s", code)
+    finally:
+        lock.release()
     sys.exit(code)
 
 
