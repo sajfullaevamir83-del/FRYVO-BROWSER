@@ -81,6 +81,13 @@ def test_find_full_word():
     assert parse("/F FIND") == [["FIND"]]
 
 
+def test_zoom_full_word():
+    assert parse("/F ZOOM IN") == [["ZOOM", "IN"]]
+    assert parse("/f zoom 150") == [["zoom", "150"]]
+    assert parse("/fzoom out") == [["zoom", "out"]]
+    assert parse("/F ZOOM RESET") == [["ZOOM", "RESET"]]
+
+
 def test_search_keeps_query_words():
     assert parse("/fs как работает dns") == [["search", "как", "работает", "dns"]]
     assert parse("/fs") == [["search"]]

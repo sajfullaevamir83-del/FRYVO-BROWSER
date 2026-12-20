@@ -337,6 +337,10 @@ def _find_on_page(page, text, backward=False, timeout_ms=FIND_TIMEOUT_MS):
 
 
 class SessionWindow(QMainWindow):
+    ZOOM_MIN = 0.25
+    ZOOM_MAX = 5.0
+    ZOOM_STEP = 1.1
+
     def __init__(self, name, private=False):
         super().__init__()
         self.name = name
@@ -378,6 +382,11 @@ class SessionWindow(QMainWindow):
         )
         self.page.fullScreenRequested.connect(self._on_fullscreen_requested)
         QShortcut(QKeySequence(Qt.Key.Key_F11), self).activated.connect(self.toggle_fullscreen)
+        # Масштаб страницы: Ctrl++, Ctrl+-, Ctrl+0
+        QShortcut(QKeySequence("Ctrl++"), self).activated.connect(self.zoom_in)
+        QShortcut(QKeySequence("Ctrl+="), self).activated.connect(self.zoom_in)
+        QShortcut(QKeySequence("Ctrl+-"), self).activated.connect(self.zoom_out)
+        QShortcut(QKeySequence("Ctrl+0"), self).activated.connect(self.zoom_reset)
 
         if private:
             self.page.destroyed.connect(
@@ -499,6 +508,30 @@ class SessionWindow(QMainWindow):
     def reload(self):
         self.page.triggerAction(QWebEnginePage.WebAction.Reload)
 
+    def zoom_percent(self):
+        return round(self.view.zoomFactor() * 100)
+
+    def set_zoom_factor(self, factor):
+        try:
+            factor = float(factor)
+        except (TypeError, ValueError):
+            factor = 1.0
+        factor = max(self.ZOOM_MIN, min(self.ZOOM_MAX, factor))
+        self.view.setZoomFactor(factor)
+        return factor
+
+    def zoom_in(self):
+        return self.set_zoom_factor(self.view.zoomFactor() * self.ZOOM_STEP)
+
+    def zoom_out(self):
+        return self.set_zoom_factor(self.view.zoomFactor() / self.ZOOM_STEP)
+
+    def zoom_reset(self):
+        return self.set_zoom_factor(1.0)
+
+    def zoom_to_percent(self, percent):
+        return self.set_zoom_factor(float(percent) / 100.0)
+
     def find_text(self, text=None, backward=False):
         """Найти text на странице; без text повторяет прошлый запрос."""
         if text is not None:
@@ -610,6 +643,36 @@ def handle_ipc_main_thread(request):
         if res is None:
             return {"status": "error", "msg": "Find request timed out"}
         return {"status": "ok", "matches": res["matches"], "active": res["active"]}
+    elif action == "zoom":
+        if session not in windows:
+            return {
+                "status": "error",
+                "msg": f"No open window for workspace '{session}'",
+            }
+        win = windows[session]
+        if "percent" in request and request.get("percent") is not None:
+            mode = "percent"
+        else:
+            mode = request.get("mode", request.get("zoom"))
+        if mode == "in":
+            factor = win.zoom_in()
+        elif mode == "out":
+            factor = win.zoom_out()
+        elif mode == "reset":
+            factor = win.zoom_reset()
+        elif mode == "percent":
+            try:
+                percent = float(request.get("percent"))
+            except (TypeError, ValueError):
+                return {"status": "error", "msg": "Invalid zoom percent"}
+            factor = win.zoom_to_percent(percent)
+        else:
+            return {"status": "error", "msg": f"Unknown zoom mode: {mode}"}
+        return {
+            "status": "ok",
+            "factor": factor,
+            "percent": round(factor * 100),
+        }
     elif action == "close_session":
         if session in windows:
             win = windows[session]
@@ -626,7 +689,12 @@ def handle_ipc_main_thread(request):
             if not url or url == "about:blank":
                 url = "New Tab"
             info.append(
-                {"name": name, "url": url, "title": win.current_title()}
+                {
+                    "name": name,
+                    "url": url,
+                    "title": win.current_title(),
+                    "zoom": win.zoom_percent(),
+                }
             )
             seen.add(name)
         # Воркспейсы, окна которых ещё не открывались в этом запуске,
@@ -639,6 +707,7 @@ def handle_ipc_main_thread(request):
                     "name": name,
                     "url": saved.get("url", "New Tab"),
                     "title": saved.get("title", ""),
+                    "zoom": 100,
                 }
             )
         return {"status": "ok", "sessions": info}

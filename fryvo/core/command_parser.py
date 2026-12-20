@@ -196,6 +196,8 @@ class CommandParser:
             self.send_nav(cmd_full.lower())
         elif cmd_full == "FIND":
             self.cmd_find(sub_args)
+        elif cmd_full == "ZOOM":
+            self.cmd_zoom(sub_args)
         elif cmd_full == "SESSION_CREATE":
             self.sm.create(sub_args, self.term)
         elif cmd_full == "SESSION_PRIVATE":
@@ -347,6 +349,40 @@ class CommandParser:
         else:
             self.term.print("Not found")
 
+    def cmd_zoom(self, args):
+        arg = (args or "").strip()
+        upper = arg.upper()
+        request = {"action": "zoom", "session": self.sm.active_session}
+        if upper == "IN":
+            request["mode"] = "in"
+        elif upper == "OUT":
+            request["mode"] = "out"
+        elif upper == "RESET":
+            request["mode"] = "reset"
+        elif arg:
+            value = arg[:-1] if arg.endswith("%") else arg
+            try:
+                percent = float(value)
+            except ValueError:
+                percent = None
+            if percent is None or not (percent > 0):
+                return self.term.print(
+                    "Usage: /F ZOOM IN|OUT|RESET|<percent>  (e.g. /F ZOOM 150)"
+                )
+            request["mode"] = "percent"
+            request["percent"] = percent
+        else:
+            return self.term.print(
+                "Usage: /F ZOOM IN|OUT|RESET|<percent>  (e.g. /F ZOOM 150)"
+            )
+        res = send_ipc(request)
+        if res.get("status") != "ok":
+            return self.term.print(f"Browser Error: {res.get('msg')}")
+        percent = res.get("percent")
+        if percent is None:
+            percent = round(float(res.get("factor", 1.0)) * 100)
+        self.term.print(f"Zoom: {percent}%")
+
     def send_nav(self, action):
         res = send_ipc({"action": action, "session": self.sm.active_session})
         if res.get("status") == "ok":
@@ -405,6 +441,7 @@ class CommandParser:
         active = self.sm.active_session
         url = "(unknown)"
         title = ""
+        zoom = 100
 
         res = send_ipc({"action": "get_sessions_info"})
         if res.get("status") == "ok":
@@ -412,6 +449,7 @@ class CommandParser:
                 if s["name"] == active:
                     url = s.get("url", "(unknown)")
                     title = s.get("title", "")
+                    zoom = s.get("zoom", 100)
                     break
         else:
             url = f"(error: {res.get('msg')})"
@@ -422,7 +460,8 @@ class CommandParser:
             f"  Workspace: {label}\n"
             f"  Title:     {title or '(no title)'}\n"
             f"  URL:       {url}\n"
-            f"  Engine:    {self.engines.current}"
+            f"  Engine:    {self.engines.current}\n"
+            f"  Zoom:      {zoom}%"
         )
 
     def cmd_help(self):

@@ -135,6 +135,7 @@ def test_status_shows_title_and_url(parser, monkeypatch):
                         "name": "main",
                         "url": "https://example.com",
                         "title": "Example Domain",
+                        "zoom": 125,
                     }
                 ],
             }
@@ -146,6 +147,7 @@ def test_status_shows_title_and_url(parser, monkeypatch):
     assert "Workspace: main" in out
     assert "Title:     Example Domain" in out
     assert "URL:       https://example.com" in out
+    assert "Zoom:      125%" in out
 
 
 def test_parse_dispatches_vim_chain(parser, monkeypatch):
@@ -228,6 +230,72 @@ def test_cmd_find_not_found_and_errors(parser, monkeypatch):
     p.term = term2
     p.parse("/F FIND")
     assert "Usage: /F FIND" in term2.output()
+
+
+def test_cmd_zoom_commands(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        mode = request.get("mode")
+        assert "percent" not in request or mode == "percent"
+        if mode == "in":
+            percent = 110
+        elif mode == "out":
+            percent = 90
+        elif mode == "reset":
+            percent = 100
+        else:
+            percent = round(request["percent"])
+        return {"status": "ok", "percent": percent, "factor": percent / 100}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+
+    p.parse("/F ZOOM IN")
+    assert calls[-1] == {"action": "zoom", "session": "main", "mode": "in"}
+    assert "Zoom: 110%" in term.output()
+
+    p.parse("/f zoom out")
+    assert calls[-1] == {"action": "zoom", "session": "main", "mode": "out"}
+    assert "Zoom: 90%" in term.output()
+
+    p.parse("/F ZOOM RESET")
+    assert calls[-1] == {"action": "zoom", "session": "main", "mode": "reset"}
+    assert "Zoom: 100%" in term.output()
+
+    p.parse("/f zoom 150")
+    assert calls[-1] == {
+        "action": "zoom",
+        "session": "main",
+        "mode": "percent",
+        "percent": 150.0,
+    }
+    assert "Zoom: 150%" in term.output()
+
+    p.parse("/f zoom 125%")
+    assert calls[-1]["percent"] == 125.0
+    assert "Zoom: 125%" in term.output()
+
+
+def test_cmd_zoom_errors(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        return {"status": "error", "msg": "boom"}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.parse("/F ZOOM")
+    assert "Usage: /F ZOOM" in term.output()
+    p.parse("/F ZOOM abc")
+    assert "Usage: /F ZOOM" in term.output()
+    assert calls == []
+
+    p.parse("/F ZOOM IN")
+    assert calls[-1]["mode"] == "in"
+    assert "Browser Error: boom" in term.output()
 
 
 def test_completion_context(parser):
