@@ -332,10 +332,22 @@ class CommandParser:
                 self.term.print(f"Name set to: {self.user.name}")
             elif key in ("LANG", "LANGUAGE"):
                 self.user.set_lang(value)
-                self.term.print(
-                    f"Language set to: {self.user.lang_label()}\n"
-                    "Restart FRYVO (/FX, then run it again) to apply it to the browser."
-                )
+                res = send_ipc({
+                    "action": "set_language",
+                    "lang": self.user.lang,
+                    "accept_language": self.user.accept_language(),
+                })
+                if res.get("status") == "ok":
+                    self.term.print(
+                        f"Language set to: {self.user.lang_label()}\n"
+                        "Applied to the browser immediately; open pages were reloaded."
+                    )
+                else:
+                    self.term.print(
+                        f"Language set to: {self.user.lang_label()}\n"
+                        f"Browser Error: {res.get('msg')}\n"
+                        "Restart FRYVO (/FX, then run it again) to apply it to the browser."
+                    )
             else:
                 self.term.print(f"Unknown profile setting: {parts[1]} (use NAME or LANG)")
         except ValueError as e:

@@ -29,7 +29,7 @@ from PyQt6.QtWebEngineCore import (
     QWebEngineDownloadRequest,
 )
 from PyQt6.QtGui import QKeySequence, QShortcut
-from fryvo.core.profile import ProfileStore
+from fryvo.core.profile import ProfileStore, build_accept_language, normalize_lang
 from fryvo.core.history_manager import HistoryManager
 from fryvo.core.url_detect import normalize_url
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer, QStandardPaths
@@ -210,6 +210,26 @@ def _forget_window_state(name):
 
 def _url_to_qurl(url):
     return QUrl(normalize_url(url))
+
+
+def _apply_language(header):
+    """Применить Accept-Language ко всем профилям и перезагрузить страницы."""
+    header = header or ""
+    if _shared_profile is not None:
+        _shared_profile.setHttpAcceptLanguage(header)
+    for profile in list(_private_profiles):
+        try:
+            profile.setHttpAcceptLanguage(header)
+        except RuntimeError:
+            # Профиль мог быть уже удалён вместе с окном
+            continue
+    for win in list(windows.values()):
+        try:
+            url = win.page.url()
+            if url.isValid() and url.scheme() in ("http", "https"):
+                win.reload()
+        except RuntimeError:
+            continue
 
 
 def get_shared_profile():
@@ -526,6 +546,18 @@ def handle_ipc_main_thread(request):
                 }
             )
         return {"status": "ok", "sessions": info}
+    elif action == "set_language":
+        if "accept_language" in request:
+            header = request.get("accept_language") or ""
+        elif request.get("lang"):
+            try:
+                header = build_accept_language(normalize_lang(request["lang"]))
+            except ValueError as e:
+                return {"status": "error", "msg": str(e)}
+        else:
+            header = ProfileStore().accept_language() or ""
+        _apply_language(header)
+        return {"status": "ok"}
     elif action == "clear_logins":
         # Выход из всех аккаунтов: куки и кеш общего профиля
         profile = get_shared_profile()
