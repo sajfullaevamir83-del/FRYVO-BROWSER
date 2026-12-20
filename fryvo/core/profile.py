@@ -24,6 +24,8 @@ import os
 import re
 from pathlib import Path
 
+from fryvo.core.paths import profile_path
+
 LANG_NAMES = {
     "ru": "Русский",
     "en": "English",
@@ -37,11 +39,6 @@ LANG_NAMES = {
 }
 
 _LANG_RE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$")
-
-
-def _config_dir():
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "fryvo"
 
 
 def normalize_lang(code):
@@ -70,7 +67,7 @@ def build_accept_language(code):
 
 class ProfileStore:
     def __init__(self, path=None):
-        self.path = Path(path) if path else _config_dir() / "profile.json"
+        self.path = Path(path) if path else profile_path()
         self._data = {}
         self.load()
 

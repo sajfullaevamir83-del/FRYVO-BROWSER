@@ -24,6 +24,7 @@ from fryvo.core.command_parser import CommandParser
 from fryvo.core.session_manager import SessionManager
 from fryvo.core.config import ConfigStore
 from fryvo.core import colors, inputline
+from fryvo.core.paths import readline_history_path
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
 # only GNU Readline does. Importing it patches input() to support
@@ -32,7 +33,7 @@ from fryvo.core import colors, inputline
 try:
     import readline
 
-    _HISTORY_FILE = os.path.expanduser("~/.local/state/fryvo/history")
+    _HISTORY_FILE = str(readline_history_path())
     os.makedirs(os.path.dirname(_HISTORY_FILE), exist_ok=True)
     try:
         readline.read_history_file(_HISTORY_FILE)

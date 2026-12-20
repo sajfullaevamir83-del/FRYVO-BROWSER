@@ -18,6 +18,15 @@
 
 Всё лежит в домашней папке пользователя, а не в папке проекта, поэтому
 история, куки и прочее не могут попасть в git-репозиторий.
+
+Единый источник путей для всех модулей (CLI, IPC, демон, история, профиль),
+чтобы сокет, логи, настройки и профиль браузера не разъезжались по разным
+папкам. Учитываются XDG-переменные окружения.
+
+  config  ~/.config/fryvo        настройки (config.json, profile.json)
+  data    ~/.local/share/fryvo   пользовательские данные (история)
+  state   ~/.local/state/fryvo   состояние и рантайм (сокет, логи, профиль
+                                 браузера, история ввода)
 """
 import os
 from pathlib import Path
@@ -25,11 +34,61 @@ from pathlib import Path
 DEFAULT_PROFILE = "default"
 
 
-def data_home():
-    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+def _xdg(env, default):
+    base = os.environ.get(env) or str(Path.home() / default)
     return Path(base) / "fryvo"
+
+
+def config_dir():
+    return _xdg("XDG_CONFIG_HOME", ".config")
+
+
+def data_home():
+    return _xdg("XDG_DATA_HOME", ".local/share")
+
+
+def state_home():
+    return _xdg("XDG_STATE_HOME", ".local/state")
+
+
+def config_path():
+    return config_dir() / "config.json"
+
+
+def profile_path():
+    return config_dir() / "profile.json"
 
 
 def profile_data_dir(profile=DEFAULT_PROFILE):
     """Папка данных профиля: ~/.local/share/fryvo/profiles/<профиль>."""
     return data_home() / "profiles" / profile
+
+
+def browser_profile_dir(profile=DEFAULT_PROFILE):
+    """Папка Qt-профиля браузера (куки, кеш): ~/.local/state/fryvo/profiles/<профиль>."""
+    return state_home() / "profiles" / profile
+
+
+def legacy_session_dir(profile=DEFAULT_PROFILE):
+    """Старая схема (отдельный Qt-профиль на окно) для переезда."""
+    return state_home() / "sessions" / profile
+
+
+def socket_path():
+    return state_home() / "fryvo.sock"
+
+
+def daemon_log_path():
+    return state_home() / "daemon.log"
+
+
+def readline_history_path():
+    return state_home() / "history"
+
+
+def input_history_path():
+    return state_home() / "history_input"
+
+
+def workspaces_state_path():
+    return state_home() / "workspaces.json"

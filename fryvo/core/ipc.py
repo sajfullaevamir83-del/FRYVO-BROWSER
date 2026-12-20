@@ -19,9 +19,11 @@ import os
 import json
 import threading
 
+from fryvo.core.paths import socket_path
+
 # Strictly local, user-specific socket path
-SOCK_DIR = os.path.expanduser("~/.local/state/fryvo")
-SOCK_PATH = os.path.join(SOCK_DIR, "fryvo.sock")
+SOCK_PATH = str(socket_path())
+SOCK_DIR = os.path.dirname(SOCK_PATH)
 
 
 def send_ipc(request, timeout=2.0):

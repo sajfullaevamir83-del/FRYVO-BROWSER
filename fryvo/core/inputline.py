@@ -28,13 +28,14 @@ import re
 
 from fryvo.core import colors
 from fryvo.core.cmdparse import COMMANDS, GROUPS, FULL_WORDS
+from fryvo.core.paths import input_history_path
 
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
 
 # Полное слово группы -> буква группы в GROUPS
 _FULL_GROUPS = {"engine": "e", "history": "y", "workspace": "w", "session": "w"}
 
-HISTORY_FILE = os.path.expanduser("~/.local/state/fryvo/history_input")
+HISTORY_FILE = str(input_history_path())
 
 # Те же яркие цвета, что и в colors.py, в формате prompt_toolkit
 PT_STYLE = {

@@ -25,6 +25,7 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from fryvo.core.profile import ProfileStore
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer
 from fryvo.core.ipc import start_ipc_server
+from fryvo.core.paths import browser_profile_dir, legacy_session_dir
 
 # Must match fryvo.core.session_manager's validation - workspace names come
 # from the CLI, so keep them to a safe, boring charset.
@@ -34,8 +35,6 @@ _NAME_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 # crash/render incorrectly on some GPU drivers.
 QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
-
-STATE_DIR = os.path.expanduser("~/.local/state/fryvo")
 
 _shared_profile = None
 
@@ -60,11 +59,11 @@ def get_shared_profile():
     if _shared_profile is not None:
         return _shared_profile
 
-    path = os.path.join(STATE_DIR, "profiles", "default")
+    path = str(browser_profile_dir())
 
     # Переезд со старой схемы (отдельный профиль на каждое окно): логины
     # пространства main становятся логинами общего профиля.
-    legacy = os.path.join(STATE_DIR, "sessions", "main")
+    legacy = str(legacy_session_dir("main"))
     if not os.path.exists(path) and os.path.isdir(legacy):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:

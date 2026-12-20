@@ -17,6 +17,8 @@
 import json
 import os
 
+from fryvo.core.paths import config_path
+
 
 class ConfigStore:
     """
@@ -26,7 +28,7 @@ class ConfigStore:
     сами читают и пишут свои ключи в self.data.
     """
 
-    DEFAULT_PATH = os.path.expanduser("~/.config/fryvo/config.json")
+    DEFAULT_PATH = str(config_path())
 
     def __init__(self, path=None):
         self.path = path or self.DEFAULT_PATH
