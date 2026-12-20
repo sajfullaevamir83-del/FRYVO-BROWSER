@@ -78,7 +78,12 @@ _private_profiles = set()
 
 def _release_private_profile(profile):
     _private_profiles.discard(profile)
-    profile.deleteLater()
+    try:
+        profile.deleteLater()
+    except RuntimeError:
+        # При завершении процесса C++-объект профиля может быть уже удалён
+        # (порядок разрушения Qt-объектов не гарантирован) - это не ошибка.
+        pass
 
 
 # ---------- скачивания ----------
