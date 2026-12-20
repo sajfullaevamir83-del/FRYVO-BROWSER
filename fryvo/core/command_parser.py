@@ -96,6 +96,25 @@ class CommandParser:
         """Строка для обычного input() (с readline)."""
         return "".join(colors.rl(text, style) for style, text in self.prompt_parts())
 
+    def completion_context(self):
+        """Данные для Tab-автодополнения (см. fryvo.core.completion)."""
+        session = self.sm.active_session
+        workspaces = list(getattr(self.sm, "sessions", None) or [session])
+        private = set(getattr(self.sm, "private", None) or ())
+        history = []
+        if not self.sm.is_private(session):
+            try:
+                history = self.history.recent_urls(session)
+            except Exception:
+                history = []
+        return {
+            "workspaces": workspaces,
+            "private": private,
+            "engines": list(self.engines.engines),
+            "aliases": dict(self.engines.aliases),
+            "history": history,
+        }
+
     def parse(self, raw_input):
         raw_input = raw_input.strip()
         if not raw_input:

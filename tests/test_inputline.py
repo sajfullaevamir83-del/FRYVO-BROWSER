@@ -14,9 +14,12 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import sys
+
 import pytest
 
-from fryvo.core.inputline import highlight_line
+from fryvo.core import colors
+from fryvo.core.inputline import PT_STYLE, create_reader, highlight_line
 
 
 def style_of(frags, text):
@@ -90,3 +93,15 @@ def test_leading_whitespace_is_preserved():
     frags = highlight_line("  /fb")
     assert frags[0] == ("", "  ")
     assert style_of(frags, "/f") == "class:prefix"
+
+
+def test_completion_menu_styles_present():
+    assert "completion-menu.completion" in PT_STYLE
+    assert "completion-menu.completion.current" in PT_STYLE
+    assert "completion-menu.meta.completion" in PT_STYLE
+
+
+def test_create_reader_without_prompt_toolkit(monkeypatch):
+    monkeypatch.setattr(colors, "ENABLED", True)
+    monkeypatch.setitem(sys.modules, "prompt_toolkit", None)
+    assert create_reader(lambda: False, completion_ctx=lambda: {}) is None

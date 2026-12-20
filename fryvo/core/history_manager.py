@@ -151,6 +151,11 @@ class HistoryManager:
             return None
         return entries[index - 1]
 
+    def recent_urls(self, session):
+        """URL-адреса пространства для автодополнения: свежие сверху."""
+        self.data = self._load()
+        return list(reversed(self.data.get(session, [])))
+
     def delete_entry(self, session, index, term):
         with self._locked():
             self.data = self._load()

@@ -148,8 +148,12 @@ def main():
     config = ConfigStore()
     session_manager = SessionManager(config)
     parser = CommandParser(session_manager, term, config)
-    # Подсветка набираемой команды; без prompt_toolkit остаётся обычный input()
-    term.reader = inputline.create_reader(lambda: parser.search_mode)
+    # Подсветка набираемой команды и Tab-дополнение; без prompt_toolkit
+    # остаётся обычный input() с readline.
+    term.reader = inputline.create_reader(
+        lambda: parser.search_mode,
+        completion_ctx=parser.completion_context,
+    )
     term.print_raw(
         f"\n Session: {colors.paint(session_manager.active_session, 'cyan')}"
         f"\n Status:  {colors.paint('Ready', 'green')}\n"

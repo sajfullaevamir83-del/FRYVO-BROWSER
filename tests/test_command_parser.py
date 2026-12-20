@@ -36,8 +36,10 @@ class FakeTerm:
 
 
 class FakeSessions:
-    active_session = "main"
-    private = set()
+    def __init__(self):
+        self.active_session = "main"
+        self.private = set()
+        self.sessions = ["main"]
 
     def is_private(self, name):
         return name in self.private
@@ -156,3 +158,21 @@ def test_parse_dispatches_vim_chain(parser, monkeypatch):
     )
     p.parse("/f2r")
     assert [c["action"] for c in calls] == ["reload", "reload"]
+
+
+def test_completion_context(parser):
+    p, term = parser
+    p.sm.sessions = ["main", "study", "secret"]
+    p.sm.private.add("secret")
+    p.history.record("main", "https://old.example")
+    p.history.record("main", "https://new.example")
+    ctx = p.completion_context()
+    assert ctx["workspaces"] == ["main", "study", "secret"]
+    assert ctx["private"] == {"secret"}
+    assert "google" in ctx["engines"]
+    assert ctx["aliases"]["ddg"] == "duckduckgo"
+    assert ctx["history"] == ["https://new.example", "https://old.example"]
+
+    # у приватного пространства истории нет
+    p.sm.active_session = "secret"
+    assert p.completion_context()["history"] == []

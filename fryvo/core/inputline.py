@@ -28,6 +28,7 @@ import re
 
 from fryvo.core import colors
 from fryvo.core.cmdparse import COMMANDS, GROUPS, FULL_WORDS
+from fryvo.core.completion import complete, word_start
 from fryvo.core.paths import input_history_path
 
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
@@ -47,6 +48,14 @@ PT_STYLE = {
     "arg": "#5fd7ff",
     "url": "underline #5fafff",
     "error": "bold #ff5f5f",
+    # Меню автодополнения в той же палитре FRYVO
+    "completion-menu": "bg:#1c1c1c #d0d0d0",
+    "completion-menu.completion": "bg:#1c1c1c #d0d0d0",
+    "completion-menu.completion.current": "bg:#5fff87 #000000",
+    "completion-menu.meta.completion": "bg:#262626 #8a8a8a",
+    "completion-menu.meta.completion.current": "bg:#5fd7ff #000000",
+    "scrollbar.background": "bg:#262626",
+    "scrollbar.button": "bg:#5fff87",
 }
 PT_PROMPT = {
     "green": "bold #5fff87",
@@ -154,13 +163,18 @@ def highlight_line(text, search_mode=False):
     return frags + _args(rest)
 
 
-def create_reader(is_search, **session_kwargs):
-    """Возвращает read(prompt_parts) -> str или None, если подсветка недоступна."""
+def create_reader(is_search, completion_ctx=None, **session_kwargs):
+    """Возвращает read(prompt_parts) -> str или None, если подсветка недоступна.
+
+    completion_ctx (необязательно) -- callback без аргументов, который
+    возвращает контекст для Tab-дополнения (workspaces, engines, history...).
+    """
     if not colors.ENABLED:
         return None
     try:
         from prompt_toolkit import PromptSession
         from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+        from prompt_toolkit.completion import Completer, Completion
         from prompt_toolkit.history import FileHistory
         from prompt_toolkit.lexers import Lexer
         from prompt_toolkit.styles import Style
@@ -176,13 +190,33 @@ def create_reader(is_search, **session_kwargs):
 
             return get_line
 
+    class FryvoCompleter(Completer):
+        def get_completions(self, document, complete_event):
+            ctx = completion_ctx() if completion_ctx is not None else {}
+            line = document.text
+            cursor = document.cursor_position
+            start = word_start(line, cursor)
+            for text, meta in complete(line, cursor, ctx):
+                yield Completion(
+                    text,
+                    start_position=start - cursor,
+                    display_meta=meta,
+                )
+
     try:
         os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
         session = PromptSession(
             history=FileHistory(HISTORY_FILE),
             auto_suggest=AutoSuggestFromHistory(),
             lexer=FryvoLexer(),
-            style=Style.from_dict({**PT_STYLE, "auto-suggestion": "#6c6c6c"}),
+            completer=FryvoCompleter(),
+            complete_while_typing=False,
+            style=Style.from_dict(
+                {
+                    **PT_STYLE,
+                    "auto-suggestion": "#6c6c6c",
+                }
+            ),
             **session_kwargs,
         )
     except Exception:
