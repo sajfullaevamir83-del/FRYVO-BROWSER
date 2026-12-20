@@ -24,7 +24,7 @@ from fryvo.core.command_parser import CommandParser
 from fryvo.core.session_manager import SessionManager
 from fryvo.core.config import ConfigStore
 from fryvo.core import colors, inputline
-from fryvo.core.paths import readline_history_path
+from fryvo.core.paths import readline_history_path, daemon_log_path
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
 # only GNU Readline does. Importing it patches input() to support
@@ -93,6 +93,15 @@ def ensure_browser_manager():
     return False
 
 
+def _daemon_log_tail(limit=8):
+    """Последние строки лога демона - чтобы при сбое старта была причина."""
+    try:
+        with open(daemon_log_path(), encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()[-limit:]
+    except OSError:
+        return []
+
+
 BANNER = [
     "╭──────────────────────────────────────────────────────────────╮",
     "│                         FRYVO                                │",
@@ -129,6 +138,11 @@ def main():
 
     if not ensure_browser_manager():
         term.print("Error: Failed to start Browser Manager Daemon. (Is PyQt6 installed?)")
+        tail = _daemon_log_tail()
+        if tail:
+            term.print_raw(colors.paint(f"Last lines of {daemon_log_path()}:", "dim"))
+            for line in tail:
+                term.print_raw("  " + line)
         sys.exit(1)
 
     config = ConfigStore()

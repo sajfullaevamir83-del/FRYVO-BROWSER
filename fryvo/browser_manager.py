@@ -18,6 +18,7 @@ import sys
 import os
 import re
 import threading
+import logging
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
@@ -25,7 +26,34 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from fryvo.core.profile import ProfileStore
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer
 from fryvo.core.ipc import start_ipc_server
-from fryvo.core.paths import browser_profile_dir, legacy_session_dir
+from fryvo.core.paths import (
+    browser_profile_dir,
+    legacy_session_dir,
+    daemon_log_path,
+)
+
+log = logging.getLogger("fryvo.daemon")
+
+
+def setup_logging():
+    """Лог демона в файл: stdout/stderr уходят в DEVNULL при запуске из CLI,
+    поэтому без файла падения QtWebEngine и ошибки IPC остаются невидимыми."""
+    path = daemon_log_path()
+    try:
+        os.makedirs(path.parent, exist_ok=True)
+        handler = logging.FileHandler(path, encoding="utf-8")
+    except OSError:
+        handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+
+    def _excepthook(etype, value, tb):
+        log.error("Unhandled exception", exc_info=(etype, value, tb))
+
+    sys.excepthook = _excepthook
+    log.info("Daemon starting (pid %d)", os.getpid())
 
 # Must match fryvo.core.session_manager's validation - workspace names come
 # from the CLI, so keep them to a safe, boring charset.
@@ -207,7 +235,11 @@ def handle_ipc_main_thread(request):
     action = request.get("action")
     session = request.get("session", "main")
 
+    if action != "ping":
+        log.info("IPC action=%s session=%s", action, session)
+
     if action != "ping" and not _NAME_RE.match(session):
+        log.warning("Rejected invalid session name: %r", session)
         return {"status": "error", "msg": "Invalid session name"}
 
     if action == "ping":
@@ -259,6 +291,7 @@ def handle_ipc_main_thread(request):
         profile.clearAllVisitedLinks()
         return {"status": "ok"}
     elif action == "exit":
+        log.info("Exit requested, closing %d window(s)", len(windows))
         for win in list(windows.values()):
             win.hide()
             win.deleteLater()
@@ -268,6 +301,7 @@ def handle_ipc_main_thread(request):
         app.quit()
         return {"status": "ok"}
 
+    log.warning("Unknown IPC action: %r", action)
     return {"status": "error", "msg": "Unknown action"}
 
 
@@ -293,6 +327,7 @@ class IPCBridge(QObject):
         try:
             job["result"] = handle_ipc_main_thread(job["request"])
         except Exception as e:
+            log.exception("IPC request failed: %r", job.get("request"))
             job["result"] = {"status": "error", "msg": str(e)}
         finally:
             job["event"].set()
@@ -316,8 +351,15 @@ def handle_ipc(request):
 
 
 def main():
-    start_ipc_server(handle_ipc)
-    sys.exit(app.exec())
+    setup_logging()
+    try:
+        start_ipc_server(handle_ipc)
+        code = app.exec()
+    except Exception:
+        log.exception("Daemon crashed")
+        raise
+    log.info("Daemon exited with code %s", code)
+    sys.exit(code)
 
 
 if __name__ == "__main__":
