@@ -229,6 +229,9 @@ class SessionWindow(QMainWindow):
             self.profile = get_shared_profile()
 
         self.page = FryvoPage(self.profile, self)
+        self.page.featurePermissionRequested.connect(
+            self._on_feature_permission_requested
+        )
 
         # Полный экран: кнопка на странице (YouTube и др.) и клавиша F11
         self._fs_was_full = False
@@ -260,6 +263,23 @@ class SessionWindow(QMainWindow):
             self.showFullScreen()
         elif not self._fs_was_full:
             self.showNormal()
+
+    def _on_feature_permission_requested(self, origin, feature):
+        """Запросы сайтов на геолокацию, камеру, микрофон и т.п.
+
+        В терминальном интерфейсе негде показать диалог подтверждения,
+        поэтому по умолчанию всё отклоняем и пишем запрос в daemon.log.
+        """
+        log.info(
+            "Permission denied: %s requested by %s",
+            getattr(feature, "name", feature),
+            origin.toString(),
+        )
+        self.page.setFeaturePermission(
+            origin,
+            feature,
+            QWebEnginePage.PermissionPolicy.PermissionDeniedByUser,
+        )
 
     def navigate(self, url):
         qurl = QUrl(url)
