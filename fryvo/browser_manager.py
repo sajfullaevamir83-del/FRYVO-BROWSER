@@ -17,6 +17,7 @@
 import sys
 import os
 import re
+import json
 import threading
 import logging
 from PyQt6.QtWidgets import QApplication, QMainWindow
@@ -29,12 +30,14 @@ from PyQt6.QtWebEngineCore import (
 )
 from PyQt6.QtGui import QKeySequence, QShortcut
 from fryvo.core.profile import ProfileStore
+from fryvo.core.history_manager import HistoryManager
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer, QStandardPaths
 from fryvo.core.ipc import start_ipc_server
 from fryvo.core.paths import (
     browser_profile_dir,
     legacy_session_dir,
     daemon_log_path,
+    workspaces_state_path,
 )
 
 log = logging.getLogger("fryvo.daemon")
@@ -157,6 +160,60 @@ def _attach_profile_handlers(profile):
     profile.downloadRequested.connect(_on_download_requested)
 
 
+# ---------- состояние воркспейсов (URL и заголовок) ----------
+
+def _load_workspace_state():
+    """Последние URL/заголовки воркспейсов с прошлого запуска."""
+    try:
+        with open(workspaces_state_path(), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        name: value
+        for name, value in data.items()
+        if isinstance(value, dict) and isinstance(value.get("url"), str)
+    }
+
+
+def _write_workspace_state(state):
+    path = workspaces_state_path()
+    try:
+        os.makedirs(path.parent, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError:
+        log.warning("Failed to save workspace state", exc_info=True)
+
+
+def _save_window_state(name, win=None):
+    """Запоминает URL и заголовок одного воркспейса на диске."""
+    state = _load_workspace_state()
+    url = win.current_url() if win is not None else ""
+    if win is not None and url and url != "about:blank":
+        state[name] = {"url": url, "title": win.current_title()}
+    else:
+        state.pop(name, None)
+    _write_workspace_state(state)
+
+
+def _forget_window_state(name):
+    state = _load_workspace_state()
+    if state.pop(name, None) is not None:
+        _write_workspace_state(state)
+
+
+def _url_to_qurl(url):
+    qurl = QUrl(url)
+    if not qurl.scheme() and not url.startswith("about:"):
+        qurl = QUrl("http://" + url)
+    return qurl
+
+
 def get_shared_profile():
     """Один браузерный профиль на все рабочие пространства.
 
@@ -232,6 +289,12 @@ class SessionWindow(QMainWindow):
         self.page.featurePermissionRequested.connect(
             self._on_feature_permission_requested
         )
+        self.page.urlChanged.connect(self._on_url_changed)
+        self.page.titleChanged.connect(self._on_title_changed)
+        self.page.loadFinished.connect(self._on_load_finished)
+        # Переход из истории (/F HISTORY GO) не должен создавать дубликат
+        # записи в истории - следующий успешный loadFinished пропускаем.
+        self._skip_record = False
 
         # Полный экран: кнопка на странице (YouTube и др.) и клавиша F11
         self._fs_was_full = False
@@ -281,11 +344,51 @@ class SessionWindow(QMainWindow):
             QWebEnginePage.PermissionPolicy.PermissionDeniedByUser,
         )
 
-    def navigate(self, url):
-        qurl = QUrl(url)
-        if not qurl.scheme() and not url.startswith("about:"):
-            qurl = QUrl("http://" + url)
-        self.page.setUrl(qurl)
+    def current_url(self):
+        return self.page.url().toString() or "about:blank"
+
+    def current_title(self):
+        return self.page.title() or ""
+
+    def _record_visit(self, url):
+        """Записать успешный переход в историю воркспейса (не приватного)."""
+        if self.private or not url.startswith(("http://", "https://")):
+            return
+        try:
+            HistoryManager().record(self.name, url)
+        except Exception:
+            log.exception("Failed to record history for %s", self.name)
+
+    def _on_url_changed(self, qurl):
+        if self.private:
+            return
+        _save_window_state(self.name, self)
+        url = qurl.toString()
+        # Навигация внутри страницы (history.pushState в SPA) не вызывает
+        # loadFinished, но urlChanged при этом приходит с isLoading() == False.
+        if (
+            not self._skip_record
+            and not self.page.isLoading()
+            and qurl.scheme() in ("http", "https")
+        ):
+            self._record_visit(url)
+
+    def _on_title_changed(self, _title):
+        if not self.private:
+            _save_window_state(self.name, self)
+
+    def _on_load_finished(self, ok):
+        skip = self._skip_record
+        self._skip_record = False
+        if self.private:
+            return
+        _save_window_state(self.name, self)
+        if ok and not skip:
+            self._record_visit(self.current_url())
+
+    def navigate(self, url, record=True):
+        self._skip_record = not record
+        self.page.setUrl(_url_to_qurl(url))
         self._grab_focus()
 
     def _grab_focus(self):
@@ -333,10 +436,17 @@ app.setQuitOnLastWindowClosed(False)
 windows = {}
 
 
-def create_window(name, private=False):
+def create_window(name, private=False, restore=True):
     if name not in windows:
         win = SessionWindow(name, private)
         windows[name] = win
+        if not private and restore:
+            # Возвращаем последнюю страницу воркспейса с прошлого запуска.
+            saved = _load_workspace_state().get(name)
+            if saved and saved.get("url") and saved["url"] != "about:blank":
+                win._skip_record = True
+                win.page.setUrl(_url_to_qurl(saved["url"]))
+                log.info("Restored %s -> %s", name, saved["url"])
     return windows[name]
 
 
@@ -368,8 +478,11 @@ def handle_ipc_main_thread(request):
         create_window(session)._grab_focus()
         return {"status": "ok"}
     elif action == "go":
-        win = create_window(session)
-        win.navigate(request.get("url", "about:blank"))
+        win = create_window(session, restore=False)
+        win.navigate(
+            request.get("url", "about:blank"),
+            record=bool(request.get("record", True)),
+        )
         return {"status": "ok"}
     elif action == "back":
         if session in windows:
@@ -389,14 +502,31 @@ def handle_ipc_main_thread(request):
             win.hide()
             win.deleteLater()
             del windows[session]
+        _forget_window_state(session)
         return {"status": "ok"}
     elif action == "get_sessions_info":
         info = []
+        seen = set()
         for name, win in windows.items():
-            url = win.page.url().toString()
+            url = win.current_url()
             if not url or url == "about:blank":
                 url = "New Tab"
-            info.append({"name": name, "url": url})
+            info.append(
+                {"name": name, "url": url, "title": win.current_title()}
+            )
+            seen.add(name)
+        # Воркспейсы, окна которых ещё не открывались в этом запуске,
+        # показываем по сохранённому состоянию с диска.
+        for name, saved in _load_workspace_state().items():
+            if name in seen or not _NAME_RE.match(name):
+                continue
+            info.append(
+                {
+                    "name": name,
+                    "url": saved.get("url", "New Tab"),
+                    "title": saved.get("title", ""),
+                }
+            )
         return {"status": "ok", "sessions": info}
     elif action == "clear_logins":
         # Выход из всех аккаунтов: куки и кеш общего профиля
