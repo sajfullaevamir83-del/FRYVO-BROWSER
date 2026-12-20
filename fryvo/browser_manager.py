@@ -112,6 +112,18 @@ def get_shared_profile():
     return profile
 
 
+class FryvoPage(QWebEnginePage):
+    """Страница воркспейса. Новые окна открываются в том же окне.
+
+    Без переопределения createWindow() Qt по умолчанию возвращает None,
+    и ссылки с target="_blank" / window.open() молча ничего не делают.
+    """
+
+    def createWindow(self, window_type):
+        log.info("New window requested (%s) - opening in the same view", window_type)
+        return self
+
+
 class SessionWindow(QMainWindow):
     def __init__(self, name, private=False):
         super().__init__()
@@ -133,7 +145,7 @@ class SessionWindow(QMainWindow):
             # Общий профиль: логины одни на все рабочие пространства
             self.profile = get_shared_profile()
 
-        self.page = QWebEnginePage(self.profile, self)
+        self.page = FryvoPage(self.profile, self)
 
         # Полный экран: кнопка на странице (YouTube и др.) и клавиша F11
         self._fs_was_full = False
