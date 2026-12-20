@@ -12,7 +12,7 @@
 import sys
 from pathlib import Path
 
-PROJECT = "FORGE Browser Terminal Edition"
+PROJECT = "FRYVO-BROWSER"
 YEAR = "2026"
 SKIP_DIRS = {".git", "venv", ".venv", "__pycache__", "build", "dist", "node_modules"}
 MARKER = "GNU General Public License"
