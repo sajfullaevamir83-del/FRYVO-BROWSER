@@ -25,16 +25,49 @@ from fryvo.core.paths import socket_path
 SOCK_PATH = str(socket_path())
 SOCK_DIR = os.path.dirname(SOCK_PATH)
 
+# Клиент ждёт дольше, чем IPCBridge в демоне (5 c): если главный поток Qt
+# завис, клиент должен получить от моста внятное "Timed out", а не
+# собственный таймаут сокета без подробностей.
+CLIENT_TIMEOUT = 10.0
+MAX_MESSAGE = 1024 * 1024  # 1 МиБ - защита от бесконечного чтения
 
-def send_ipc(request, timeout=2.0):
+
+def _recv_json(sock, limit=MAX_MESSAGE):
+    """Читает одно JSON-сообщение до закрытия соединения.
+
+    Длина сообщения заранее неизвестна, поэтому читаем, пока собеседник не
+    закроет свою сторону (клиент после отправки делает shutdown(SHUT_WR),
+    сервер закрывает соединение после ответа). Так длинные URL и запросы
+    больше одного recv() не обрезаются.
+    """
+    chunks = []
+    total = 0
+    while True:
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise ValueError("IPC message too large")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    if not data:
+        return None
+    return json.loads(data.decode("utf-8"))
+
+
+def send_ipc(request, timeout=CLIENT_TIMEOUT):
     """Client: Sends JSON to Browser Manager and waits for response."""
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     client.settimeout(timeout)
     try:
         client.connect(SOCK_PATH)
         client.sendall(json.dumps(request).encode('utf-8'))
-        response = client.recv(8192).decode('utf-8')
-        return json.loads(response)
+        client.shutdown(socket.SHUT_WR)
+        response = _recv_json(client)
+        if response is None:
+            return {"status": "error", "msg": "Empty response from browser manager"}
+        return response
     except Exception as e:
         return {"status": "error", "msg": str(e)}
     finally:
@@ -49,7 +82,12 @@ def start_ipc_server(handler):
     handler's responsibility to marshal the call onto the correct thread
     and block until the result is ready (see browser_manager.IPCBridge).
     """
-    os.makedirs(SOCK_DIR, exist_ok=True)
+    # Каталог и сокет доступны только текущему пользователю.
+    os.makedirs(SOCK_DIR, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(SOCK_DIR, 0o700)
+    except OSError:
+        pass
     if os.path.exists(SOCK_PATH):
         try:
             os.unlink(SOCK_PATH)
@@ -57,7 +95,15 @@ def start_ipc_server(handler):
             pass
 
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(SOCK_PATH)
+    old_umask = os.umask(0o077)
+    try:
+        server.bind(SOCK_PATH)
+    finally:
+        os.umask(old_umask)
+    try:
+        os.chmod(SOCK_PATH, 0o600)
+    except OSError:
+        pass
     server.listen(5)
 
     def listen_loop():
@@ -65,9 +111,8 @@ def start_ipc_server(handler):
             conn = None
             try:
                 conn, _ = server.accept()
-                data = conn.recv(8192).decode('utf-8')
-                if data:
-                    request = json.loads(data)
+                request = _recv_json(conn)
+                if request is not None:
                     response = handler(request)
                     conn.sendall(json.dumps(response).encode('utf-8'))
             except Exception as e:
