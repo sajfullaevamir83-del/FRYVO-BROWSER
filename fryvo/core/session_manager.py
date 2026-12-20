@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import contextlib
 import re
 from fryvo.core.ipc import send_ipc
 
@@ -54,7 +55,48 @@ class SessionManager:
     def is_private(self, name):
         return name in self.private
 
-    def _save(self):
+    def _transaction(self):
+        if self.config is None:
+            return contextlib.nullcontext()
+        return self.config.transaction()
+
+    def _sync_from_config(self):
+        """Подтянуть пространства, сохранённые другим терминалом."""
+        if self.config is None:
+            return
+        saved = self.config.data.get("sessions")
+        disk = []
+        if isinstance(saved, list):
+            for name in saved:
+                if isinstance(name, str) and name not in disk:
+                    disk.append(name)
+
+        merged = list(disk)
+        for name in self.sessions:
+            if name in self.private and name not in merged:
+                merged.append(name)
+        if not merged:
+            merged = ["main"]
+        self.sessions = merged
+
+        saved_active = self.config.data.get("active_session")
+        if self.active_session not in merged:
+            if saved_active in merged and saved_active not in self.private:
+                self.active_session = saved_active
+            elif self._last_normal in merged:
+                self.active_session = self._last_normal
+            else:
+                self.active_session = next(
+                    (s for s in merged if s not in self.private), merged[0]
+                )
+
+        if self._last_normal not in self.sessions or self._last_normal in self.private:
+            normal = [s for s in self.sessions if s not in self.private]
+            self._last_normal = normal[0]
+        if self.active_session not in self.private:
+            self._last_normal = self.active_session
+
+    def _write_to_config(self):
         if self.config is None:
             return
         self.config.data["sessions"] = [s for s in self.sessions if s not in self.private]
@@ -62,6 +104,11 @@ class SessionManager:
         if active in self.private:
             active = self._last_normal
         self.config.data["active_session"] = active
+
+    def _save(self):
+        if self.config is None:
+            return
+        self._write_to_config()
         self.config.save()
 
     def create(self, name, term):
@@ -76,24 +123,27 @@ class SessionManager:
 
         if not _NAME_RE.match(name):
             return term.print("Error: Workspace name may only contain letters, digits, '-' and '_'.")
-        if name in self.sessions:
-            return term.print(f"Error: Workspace '{name}' already exists.")
 
-        res = send_ipc({"action": "create_session", "session": name, "private": private})
-        if res.get("status") == "ok":
-            self.sessions.append(name)
-            if private:
-                self.private.add(name)
-            self._save()
-            if private:
-                term.print(
-                    f"Created private workspace: {name}\n"
-                    "It has its own cookies, keeps no history and is wiped when FRYVO exits."
-                )
+        with self._transaction():
+            self._sync_from_config()
+            if name in self.sessions:
+                return term.print(f"Error: Workspace '{name}' already exists.")
+
+            res = send_ipc({"action": "create_session", "session": name, "private": private})
+            if res.get("status") == "ok":
+                self.sessions.append(name)
+                if private:
+                    self.private.add(name)
+                self._write_to_config()
+                if private:
+                    term.print(
+                        f"Created private workspace: {name}\n"
+                        "It has its own cookies, keeps no history and is wiped when FRYVO exits."
+                    )
+                else:
+                    term.print(f"Created workspace: {name}")
             else:
-                term.print(f"Created workspace: {name}")
-        else:
-            term.print(f"IPC Error: {res.get('msg')}")
+                term.print(f"IPC Error: {res.get('msg')}")
 
     def create_private(self, name, term):
         name = (name or "").strip()
@@ -107,20 +157,24 @@ class SessionManager:
     def use(self, name, term):
         if not name:
             return term.print("Missing argument: <name>")
-        if name not in self.sessions:
-            return term.print(f"Error: Workspace '{name}' not found.")
+        with self._transaction():
+            self._sync_from_config()
+            if name not in self.sessions:
+                return term.print(f"Error: Workspace '{name}' not found.")
 
-        res = send_ipc({"action": "use_session", "session": name})
-        if res.get("status") == "ok":
-            self.active_session = name
-            if name not in self.private:
-                self._last_normal = name
-            self._save()
-            term.print(f"Switched to workspace: {name}")
-        else:
-            term.print(f"IPC Error: {res.get('msg')}")
+            res = send_ipc({"action": "use_session", "session": name})
+            if res.get("status") == "ok":
+                self.active_session = name
+                if name not in self.private:
+                    self._last_normal = name
+                self._write_to_config()
+                term.print(f"Switched to workspace: {name}")
+            else:
+                term.print(f"IPC Error: {res.get('msg')}")
 
     def list_sessions(self, term):
+        with self._transaction():
+            self._sync_from_config()
         res = send_ipc({"action": "get_sessions_info"})
         if res.get("status") == "ok":
             infos = {s["name"]: s for s in res["sessions"]}
@@ -152,49 +206,51 @@ class SessionManager:
     def close(self, name, term):
         if not name:
             return term.print("Missing argument: <name>")
-        if name not in self.sessions:
-            return term.print(f"Error: Workspace '{name}' not found.")
+        with self._transaction():
+            self._sync_from_config()
+            if name not in self.sessions:
+                return term.print(f"Error: Workspace '{name}' not found.")
 
-        was_active = name == self.active_session
-        was_private = name in self.private
+            was_active = name == self.active_session
+            was_private = name in self.private
 
-        # Активное пространство тоже можно закрыть: сначала уходим в другое
-        target = None
-        if was_active:
-            target = self._pick_next(name)
-            if target is not None:
-                res = send_ipc({"action": "use_session", "session": target})
-                if res.get("status") != "ok":
-                    return term.print(f"IPC Error: {res.get('msg')}")
+            # Активное пространство тоже можно закрыть: сначала уходим в другое
+            target = None
+            if was_active:
+                target = self._pick_next(name)
+                if target is not None:
+                    res = send_ipc({"action": "use_session", "session": target})
+                    if res.get("status") != "ok":
+                        return term.print(f"IPC Error: {res.get('msg')}")
 
-        res = send_ipc({"action": "close_session", "session": name})
-        if res.get("status") != "ok":
-            return term.print(f"IPC Error: {res.get('msg')}")
+            res = send_ipc({"action": "close_session", "session": name})
+            if res.get("status") != "ok":
+                return term.print(f"IPC Error: {res.get('msg')}")
 
-        self.sessions.remove(name)
-        self.private.discard(name)
+            self.sessions.remove(name)
+            self.private.discard(name)
 
-        # Обычное пространство должно оставаться всегда: если закрыли
-        # последнее, main появляется заново (пустой, окно откроется при первом переходе).
-        if not any(s not in self.private for s in self.sessions):
-            self.sessions.insert(0, "main")
-            if was_active and target is None:
-                target = "main"
+            # Обычное пространство должно оставаться всегда: если закрыли
+            # последнее, main появляется заново (пустой, окно откроется при первом переходе).
+            if not any(s not in self.private for s in self.sessions):
+                self.sessions.insert(0, "main")
+                if was_active and target is None:
+                    target = "main"
 
-        if was_active:
-            self.active_session = target
-        if self._last_normal not in self.sessions or self._last_normal in self.private:
-            normal = [s for s in self.sessions if s not in self.private]
-            self._last_normal = normal[0]
-        if self.active_session not in self.private:
-            self._last_normal = self.active_session
-        self._save()
+            if was_active:
+                self.active_session = target
+            if self._last_normal not in self.sessions or self._last_normal in self.private:
+                normal = [s for s in self.sessions if s not in self.private]
+                self._last_normal = normal[0]
+            if self.active_session not in self.private:
+                self._last_normal = self.active_session
+            self._write_to_config()
 
-        if was_private:
-            term.print(f"Closed private workspace: {name} (everything in it is wiped)")
-        elif was_active and target == name:
-            term.print(f"Reset workspace: {name} (the last workspace cannot disappear)")
-        else:
-            term.print(f"Closed workspace: {name}")
-        if was_active and target != name:
-            term.print(f"Switched to workspace: {self.active_session}")
+            if was_private:
+                term.print(f"Closed private workspace: {name} (everything in it is wiped)")
+            elif was_active and target == name:
+                term.print(f"Reset workspace: {name} (the last workspace cannot disappear)")
+            else:
+                term.print(f"Closed workspace: {name}")
+            if was_active and target != name:
+                term.print(f"Switched to workspace: {self.active_session}")

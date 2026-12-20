@@ -14,9 +14,11 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import contextlib
 import json
 import os
 
+from fryvo.core.lock import FileLock
 from fryvo.core.paths import config_path
 
 
@@ -26,12 +28,19 @@ class ConfigStore:
     Читает/пишет один JSON-файл. Ничего не знает о том, что в нём лежит -
     остальные модули (SessionManager, SearchEngineManager, HistoryManager)
     сами читают и пишут свои ключи в self.data.
+
+    Несколько терминалов (процессов) могут работать с одним config.json:
+    transaction() берёт эксклюзивный flock, перечитывает файл, отдаёт
+    self.data на изменение и записывает результат обратно.
     """
 
     DEFAULT_PATH = str(config_path())
 
     def __init__(self, path=None):
-        self.path = path or self.DEFAULT_PATH
+        self.path = str(path or self.DEFAULT_PATH)
+        self.lock_path = self.path + ".lock"
+        self._lock = None
+        self._lock_depth = 0
         self.data = self._load()
 
     def _load(self):
@@ -44,9 +53,49 @@ class ConfigStore:
             return {}
         return data if isinstance(data, dict) else {}
 
-    def save(self):
+    @contextlib.contextmanager
+    def _locked(self):
+        if self._lock_depth:
+            self._lock_depth += 1
+            try:
+                yield
+            finally:
+                self._lock_depth -= 1
+            return
+        lock = FileLock(self.lock_path)
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            lock.acquire()
+        except OSError:
+            # Путь/права недоступны - работаем без блокировки;
+            # save() в этом случае так же молча ничего не запишет.
+            yield
+            return
+        self._lock = lock
+        self._lock_depth = 1
+        try:
+            yield
+        finally:
+            self._lock_depth = 0
+            self._lock = None
+            lock.release()
+
+    def reload(self):
+        """Перечитать файл с диска (под блокировкой)."""
+        with self._locked():
+            self.data = self._load()
+        return self.data
+
+    @contextlib.contextmanager
+    def transaction(self):
+        """Атомарное чтение-изменение-запись под межпроцессной блокировкой."""
+        with self._locked():
+            self.data = self._load()
+            yield self
+            self._write()
+
+    def _write(self):
+        try:
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             tmp_path = self.path + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, indent=2, ensure_ascii=False)
@@ -57,3 +106,7 @@ class ConfigStore:
             # Не роняем браузер из-за проблем с диском/правами -
             # в худшем случае просто не сохранится текущее состояние.
             pass
+
+    def save(self):
+        with self._locked():
+            self._write()

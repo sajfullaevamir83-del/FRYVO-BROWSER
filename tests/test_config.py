@@ -62,3 +62,44 @@ def test_save_failure_does_not_raise(tmp_path):
     store = ConfigStore(str(blocker / "config.json"))
     store.data["x"] = 1
     store.save()  # не должно бросать исключение
+
+
+def test_reload_sees_changes_from_another_instance(tmp_path):
+    path = tmp_path / "config.json"
+    first = ConfigStore(str(path))
+    second = ConfigStore(str(path))
+
+    first.data["alpha"] = 1
+    first.save()
+    assert "alpha" not in second.data
+    second.reload()
+    assert second.data["alpha"] == 1
+
+
+def test_transactions_from_two_instances_do_not_clobber(tmp_path):
+    path = tmp_path / "config.json"
+    first = ConfigStore(str(path))
+    second = ConfigStore(str(path))
+
+    with first.transaction():
+        first.data["sessions"] = ["main", "work"]
+    # второй экземпляр всё ещё со старым data={}
+    assert second.data == {}
+    with second.transaction():
+        second.data["engines"] = {"current": "ddg"}
+
+    saved = ConfigStore(str(path)).data
+    assert saved["sessions"] == ["main", "work"]
+    assert saved["engines"] == {"current": "ddg"}
+
+
+def test_transaction_does_not_save_on_exception(tmp_path):
+    path = tmp_path / "config.json"
+    store = ConfigStore(str(path))
+    try:
+        with store.transaction():
+            store.data["x"] = 1
+            raise RuntimeError("boom")
+    except RuntimeError:
+        pass
+    assert ConfigStore(str(path)).data == {}

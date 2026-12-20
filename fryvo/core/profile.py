@@ -19,11 +19,13 @@
 Хранится в ~/.config/fryvo/profile.json (или в $XDG_CONFIG_HOME/fryvo),
 то есть вне проекта и не попадает в git.
 """
+import contextlib
 import json
 import os
 import re
 from pathlib import Path
 
+from fryvo.core.lock import FileLock
 from fryvo.core.paths import profile_path
 
 LANG_NAMES = {
@@ -68,26 +70,63 @@ def build_accept_language(code):
 class ProfileStore:
     def __init__(self, path=None):
         self.path = Path(path) if path else profile_path()
+        self.lock_path = self.path.with_name(self.path.name + ".lock")
+        self._lock = None
+        self._lock_depth = 0
         self._data = {}
         self.load()
 
-    def load(self):
+    @contextlib.contextmanager
+    def _locked(self):
+        if self._lock_depth:
+            self._lock_depth += 1
+            try:
+                yield
+            finally:
+                self._lock_depth -= 1
+            return
+        lock = FileLock(self.lock_path)
         try:
-            with open(self.path, encoding="utf-8") as f:
-                data = json.load(f)
-            self._data = data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            self._data = {}
+            lock.acquire()
+        except OSError:
+            yield
+            return
+        self._lock = lock
+        self._lock_depth = 1
+        try:
+            yield
+        finally:
+            self._lock_depth = 0
+            self._lock = None
+            lock.release()
 
-    def save(self):
+    def load(self):
+        with self._locked():
+            try:
+                with open(self.path, encoding="utf-8") as f:
+                    data = json.load(f)
+                self._data = data if isinstance(data, dict) else {}
+            except (OSError, ValueError):
+                self._data = {}
+
+    def reload(self):
+        self.load()
+        return self._data
+
+    def _write(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self._data, f, ensure_ascii=False, indent=2)
         os.replace(tmp, self.path)
 
+    def save(self):
+        with self._locked():
+            self._write()
+
     @property
     def name(self):
+        self.load()
         value = self._data.get("name")
         if isinstance(value, str) and value:
             return value
@@ -95,6 +134,7 @@ class ProfileStore:
 
     @property
     def lang(self):
+        self.load()
         value = self._data.get("lang")
         return value if isinstance(value, str) and value else None
 
@@ -104,15 +144,23 @@ class ProfileStore:
             raise ValueError("name is empty")
         if len(value) > 32:
             raise ValueError("name is longer than 32 characters")
-        self._data["name"] = value
-        self.save()
+        with self._locked():
+            self.load()
+            self._data["name"] = value
+            self.save()
 
     def set_lang(self, value):
         if value.strip().lower() in ("auto", "default", "off"):
-            self._data.pop("lang", None)
+            code = None
         else:
-            self._data["lang"] = normalize_lang(value)
-        self.save()
+            code = normalize_lang(value)
+        with self._locked():
+            self.load()
+            if code is None:
+                self._data.pop("lang", None)
+            else:
+                self._data["lang"] = code
+            self.save()
 
     def accept_language(self):
         """Значение заголовка Accept-Language или None (язык не задан)."""

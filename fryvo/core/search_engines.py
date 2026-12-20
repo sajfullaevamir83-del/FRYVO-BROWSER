@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import contextlib
 from urllib.parse import quote
 
 
@@ -48,23 +49,53 @@ class SearchEngineManager:
         self.engines = dict(self.PRESETS)
         self.aliases = dict(self.ALIASES)
         self.current = "google"
-
-        if config is not None:
-            eng_cfg = config.data.get("engines", {})
-            custom = eng_cfg.get("custom", {})
-            if isinstance(custom, dict):
-                self.engines.update(custom)
-            saved_current = eng_cfg.get("current")
-            if saved_current in self.engines:
-                self.current = saved_current
-
+        self._load_from_config()
         self._save()
 
-    def _save(self):
+    def _load_from_config(self):
+        self.engines = dict(self.PRESETS)
+        self.aliases = dict(self.ALIASES)
+        self.current = "google"
+        if self.config is None:
+            return
+        eng_cfg = self.config.data.get("engines", {})
+        if not isinstance(eng_cfg, dict):
+            eng_cfg = {}
+        custom = eng_cfg.get("custom", {})
+        if isinstance(custom, dict):
+            for name, url in custom.items():
+                if isinstance(name, str) and isinstance(url, str):
+                    self.engines[name] = url
+        saved_current = eng_cfg.get("current")
+        if saved_current in self.engines:
+            self.current = saved_current
+
+    def _write_to_config(self):
         if self.config is None:
             return
         custom = {name: url for name, url in self.engines.items() if name not in self.PRESETS}
         self.config.data["engines"] = {"current": self.current, "custom": custom}
+
+    @contextlib.contextmanager
+    def _transaction(self):
+        if self.config is None:
+            yield
+            return
+        with self.config.transaction():
+            self._load_from_config()
+            yield
+            self._write_to_config()
+
+    def _reload(self):
+        if self.config is None:
+            return
+        self.config.reload()
+        self._load_from_config()
+
+    def _save(self):
+        if self.config is None:
+            return
+        self._write_to_config()
         self.config.save()
 
     def _resolve(self, name):
@@ -75,12 +106,12 @@ class SearchEngineManager:
         if not name:
             return term.print("Missing argument: <engine>")
         key = self._resolve(name)
-        if key not in self.engines:
-            return term.print(
-                f"Unknown engine '{name}'. Use /F ENGINE LIST to see available options."
-            )
-        self.current = key
-        self._save()
+        with self._transaction():
+            if key not in self.engines:
+                return term.print(
+                    f"Unknown engine '{name}'. Use /F ENGINE LIST to see available options."
+                )
+            self.current = key
         term.print(f"Default search engine set to: {key}")
 
     def add_engine(self, args, term):
@@ -94,28 +125,30 @@ class SearchEngineManager:
         name, url = parts[0].lower(), parts[1].strip()
         if "{q}" not in url:
             return term.print("Error: URL template must contain a {q} placeholder for the query.")
-        self.engines[name] = url
-        self._save()
+        with self._transaction():
+            self.engines[name] = url
         term.print(f"Added search engine: {name}")
 
     def remove_engine(self, name, term):
         if not name:
             return term.print("Missing argument: <engine>")
         key = self._resolve(name)
-        if key not in self.engines:
-            return term.print(f"Unknown engine '{name}'.")
-        if key == self.current:
-            return term.print("Error: Cannot remove the currently active engine. Switch first.")
-        del self.engines[key]
-        self._save()
+        with self._transaction():
+            if key not in self.engines:
+                return term.print(f"Unknown engine '{name}'.")
+            if key == self.current:
+                return term.print("Error: Cannot remove the currently active engine. Switch first.")
+            del self.engines[key]
         term.print(f"Removed search engine: {key}")
 
     def list_engines(self, term):
+        self._reload()
         term.print("Search engines:\n")
         for name, url in self.engines.items():
             marker = "●" if name == self.current else " "
             term.print(f"{marker} {name:<12} {url}")
 
     def build_url(self, query):
+        self._reload()
         template = self.engines[self.current]
         return template.replace("{q}", quote(query))

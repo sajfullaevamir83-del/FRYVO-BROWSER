@@ -245,3 +245,25 @@ def test_saved_active_missing_falls_back_to_main(config, fake_ipc):
     config.data["active_session"] = "gone"
     sm = SessionManager(config)
     assert sm.active_session == "main"
+
+
+def test_two_instances_do_not_lose_each_others_workspaces(tmp_path, fake_ipc):
+    path = tmp_path / "config.json"
+    first = SessionManager(ConfigStore(str(path)))
+    second = SessionManager(ConfigStore(str(path)))
+
+    first.create("work", FakeTerm())
+    second.create("study", FakeTerm())
+
+    final = ConfigStore(str(path))
+    assert final.data["sessions"] == ["main", "work", "study"]
+
+    # второй экземпляр подтягивает пространство, созданное первым
+    second.use("work", FakeTerm())
+    assert second.active_session == "work"
+    assert ConfigStore(str(path)).data["active_session"] == "work"
+
+    # первый видит изменения второго при следующей операции
+    first.use("study", FakeTerm())
+    assert "study" in first.sessions
+    assert first.active_session == "study"

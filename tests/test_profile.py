@@ -112,3 +112,20 @@ def test_profile_card_contains_fields(tmp_path):
     assert "Language" in card
     assert card.splitlines()[0].startswith("╭")
     assert card.splitlines()[-1].startswith("╰")
+
+
+def test_two_profile_instances_preserve_both_fields(tmp_path):
+    path = tmp_path / "profile.json"
+    first = ProfileStore(path)
+    second = ProfileStore(path)
+
+    first.set_name("Alice")
+    assert second.name == "Alice"
+    second.set_lang("ru")
+    final = ProfileStore(path)
+    assert final.name == "Alice"
+    assert final.lang == "ru"
+
+    first.set_lang("auto")
+    assert ProfileStore(path).name == "Alice"
+    assert ProfileStore(path).lang is None
