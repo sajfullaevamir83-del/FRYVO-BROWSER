@@ -1,0 +1,243 @@
+# FRYVO Browser Terminal Edition
+# Copyright (C) 2026 FORGENYX
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import pytest
+
+from fryvo.core import session_manager as sm_module
+from fryvo.core.config import ConfigStore
+from fryvo.core.session_manager import SessionManager
+
+
+class FakeTerm:
+    def __init__(self):
+        self.lines = []
+
+    def print(self, text):
+        self.lines.append(text)
+
+    def output(self):
+        return "\n".join(self.lines)
+
+
+@pytest.fixture
+def fake_ipc(monkeypatch):
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(sm_module, "send_ipc", fake_send)
+    return calls
+
+
+@pytest.fixture
+def config(tmp_path):
+    return ConfigStore(str(tmp_path / "config.json"))
+
+
+def test_defaults_to_main(config, fake_ipc):
+    sm = SessionManager(config)
+    assert sm.sessions == ["main"]
+    assert sm.active_session == "main"
+    assert config.data["sessions"] == ["main"]
+    assert config.data["active_session"] == "main"
+
+
+def test_create_validates_and_persists(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+
+    sm.create("study", term)
+    assert sm.sessions == ["main", "study"]
+    assert fake_ipc[-1] == {
+        "action": "create_session",
+        "session": "study",
+        "private": False,
+    }
+    assert config.data["sessions"] == ["main", "study"]
+
+    sm.create("study", term)
+    assert "already exists" in term.output()
+
+    term = FakeTerm()
+    sm.create("../evil", term)
+    assert "may only contain" in term.output()
+    assert "../evil" not in sm.sessions
+
+    term = FakeTerm()
+    sm.create("", term)
+    assert "Missing argument" in term.output()
+
+    term = FakeTerm()
+    sm.create("x FLAG", term)
+    assert "Usage" in term.output()
+
+
+def test_private_workspace_not_persisted(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("secret PRIVATE", term)
+    assert "secret" in sm.sessions
+    assert sm.is_private("secret")
+    assert config.data["sessions"] == ["main"]
+    assert fake_ipc[-1]["private"] is True
+
+    # после перезапуска приватных пространств нет
+    restarted = SessionManager(ConfigStore(config.path))
+    assert restarted.sessions == ["main"]
+    assert not restarted.is_private("secret")
+
+
+def test_create_private_auto_names(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create_private("", term)
+    sm.create_private("", term)
+    assert "private1" in sm.sessions
+    assert "private2" in sm.sessions
+    assert sm.is_private("private1")
+
+    sm.create_private("named", term)
+    assert "named" in sm.sessions and sm.is_private("named")
+
+
+def test_use_switches_and_persists(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    sm.use("work", term)
+    assert sm.active_session == "work"
+    assert config.data["active_session"] == "work"
+
+    term = FakeTerm()
+    sm.use("missing", term)
+    assert "not found" in term.output()
+    assert sm.active_session == "work"
+
+
+def test_use_private_keeps_last_normal_active_in_config(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    sm.use("work", term)
+    sm.create_private("", term)
+    sm.use("private1", term)
+    assert sm.active_session == "private1"
+    assert config.data["active_session"] == "work"
+    assert "private1" not in config.data["sessions"]
+
+
+def test_use_private_then_close_returns_to_normal(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create_private("", term)
+    sm.use("private1", term)
+    sm.close("private1", term)
+    assert "private1" not in sm.sessions
+    assert sm.active_session == "main"
+    assert "wiped" in term.output()
+
+
+def test_close_active_switches_to_other(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    sm.use("work", term)
+    sm.close("work", term)
+    assert sm.sessions == ["main"]
+    assert sm.active_session == "main"
+    assert "Switched to workspace: main" in term.output()
+
+
+def test_close_last_normal_recreates_main(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.close("main", term)
+    assert sm.sessions == ["main"]
+    assert sm.active_session == "main"
+    assert "Reset workspace: main" in term.output()
+
+
+def test_close_unknown_and_missing(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.close("nope", term)
+    assert "not found" in term.output()
+
+    term = FakeTerm()
+    sm.close("", term)
+    assert "Missing argument" in term.output()
+
+
+def test_ipc_error_does_not_change_state(config, monkeypatch):
+    def failing_send(request, timeout=2.0):
+        return {"status": "error", "msg": "boom"}
+
+    monkeypatch.setattr(sm_module, "send_ipc", failing_send)
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    assert "IPC Error" in term.output()
+    assert "work" not in sm.sessions
+
+    term = FakeTerm()
+    sm.use("main", term)
+    assert sm.active_session == "main"
+
+
+def test_list_sessions_shows_urls_and_private_tag(config, fake_ipc, monkeypatch):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    sm.create_private("", term)
+
+    def info_send(request, timeout=2.0):
+        if request.get("action") == "get_sessions_info":
+            return {
+                "status": "ok",
+                "sessions": [
+                    {"name": "work", "url": "https://work.example"},
+                    {"name": "main", "url": "New Tab"},
+                ],
+            }
+        return {"status": "ok"}
+
+    monkeypatch.setattr(sm_module, "send_ipc", info_send)
+    sm.list_sessions(term)
+    out = term.output()
+    assert "main" in out
+    assert "https://work.example" in out
+    assert "private1" in out
+    assert "(private)" in out
+
+
+def test_restart_restores_sessions_and_active(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    sm.use("work", term)
+
+    restarted = SessionManager(ConfigStore(config.path))
+    assert restarted.sessions == ["main", "work"]
+    assert restarted.active_session == "work"
+
+
+def test_saved_active_missing_falls_back_to_main(config, fake_ipc):
+    config.data["sessions"] = ["a", "b"]
+    config.data["active_session"] = "gone"
+    sm = SessionManager(config)
+    assert sm.active_session == "main"

@@ -1,0 +1,114 @@
+# FRYVO Browser Terminal Edition
+# Copyright (C) 2026 FORGENYX
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import pytest
+
+from fryvo.core.cmdparse import ParseError, parse
+
+
+def test_non_command_returns_none():
+    assert parse("example.com") is None
+    assert parse("hello world") is None
+    assert parse("/x something") is None
+    assert parse("") is None
+
+
+def test_bare_prefix_returns_empty_list():
+    assert parse("/f") == []
+    assert parse("/F") == []
+    assert parse("/fryvo") == []
+    assert parse("/FRYVO") == []
+
+
+def test_single_letter_commands():
+    assert parse("/fg example.com") == [["go", "example.com"]]
+    assert parse("/fb") == [["back"]]
+    assert parse("/ff") == [["forward"]]
+    assert parse("/fr") == [["reload"]]
+    assert parse("/fi") == [["status"]]
+    assert parse("/fh") == [["help"]]
+    assert parse("/fv") == [["version"]]
+    assert parse("/fx") == [["exit"]]
+    assert parse("/fp") == [["profile"]]
+    assert parse("/fo https://ya.ru") == [["open", "https://ya.ru"]]
+
+
+def test_chains_and_repeats():
+    assert parse("/fbb") == [["back"], ["back"]]
+    assert parse("/f3b") == [["back"], ["back"], ["back"]]
+    assert parse("/fbr") == [["back"], ["reload"]]
+    assert parse("/f2bg example.com") == [["back"], ["back"], ["go", "example.com"]]
+    assert parse("/f10b") == [["back"]] * 10
+
+
+def test_groups_short_and_long_forms():
+    assert parse("/fes ddg") == [["engine", "set", "ddg"]]
+    assert parse("/f e set ddg") == [["engine", "set", "ddg"]]
+    assert parse("/f engine set ddg") == [["engine", "set", "ddg"]]
+    assert parse("/fwl") == [["workspace", "list"]]
+    assert parse("/fwp") == [["workspace", "private"]]
+    assert parse("/fw private") == [["workspace", "private"]]
+    assert parse("/fw use study") == [["workspace", "use", "study"]]
+    assert parse("/fyg 3") == [["history", "go", "3"]]
+    assert parse("/fyc all") == [["history", "clear", "all"]]
+    assert parse("/fhistory list") == [["history", "list"]]
+
+
+def test_full_words():
+    assert parse("/f help") == [["help"]]
+    assert parse("/f help extra") == [["help", "extra"]]
+    assert parse("/F GO example.com") == [["GO", "example.com"]]
+    assert parse("/fryvo workspace list") == [["workspace", "list"]]
+
+
+def test_search_keeps_query_words():
+    assert parse("/fs как работает dns") == [["search", "как", "работает", "dns"]]
+    assert parse("/fs") == [["search"]]
+
+
+def test_group_without_subcommand_in_rest():
+    assert parse("/fe set ddg") == [["engine", "set", "ddg"]]
+    assert parse("/fy list") == [["history", "list"]]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "/fg",              # обязателен аргумент
+        "/fes",             # подкоманда требует аргумент
+        "/fz",              # неизвестная буква
+        "/fez",             # неизвестная подкоманда группы
+        "/f2g example.com", # повтор с аргументом
+        "/f0b",             # повтор меньше 1
+        "/f3",              # число без команды
+    ],
+)
+def test_parse_errors(line):
+    with pytest.raises(ParseError):
+        parse(line)
+
+
+def test_argument_words_are_kept_as_separate_tokens():
+    assert parse("/fg a b c") == [["go", "a", "b", "c"]]
+
+
+def test_command_with_argument_must_be_last_in_chain():
+    with pytest.raises(ParseError):
+        parse("/fgb")
+    with pytest.raises(ParseError):
+        parse("/fesb")
+    with pytest.raises(ParseError):
+        parse("/fgs example.com")

@@ -1,0 +1,64 @@
+# FRYVO Browser Terminal Edition
+# Copyright (C) 2026 FORGENYX
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+import json
+
+from fryvo.core.config import ConfigStore
+
+
+def test_missing_file_gives_empty_config(tmp_path):
+    store = ConfigStore(str(tmp_path / "config.json"))
+    assert store.data == {}
+
+
+def test_corrupted_file_gives_empty_config(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{broken", encoding="utf-8")
+    assert ConfigStore(str(path)).data == {}
+
+
+def test_non_dict_json_gives_empty_config(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("[1, 2, 3]", encoding="utf-8")
+    assert ConfigStore(str(path)).data == {}
+
+
+def test_unreadable_path_gives_empty_config(tmp_path):
+    # родитель - обычный файл: open() даёт NotADirectoryError (это OSError)
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    store = ConfigStore(str(blocker / "config.json"))
+    assert store.data == {}
+
+
+def test_save_creates_dirs_and_roundtrips_unicode(tmp_path):
+    path = tmp_path / "a" / "b" / "config.json"
+    store = ConfigStore(str(path))
+    store.data["sessions"] = ["main", "учёба"]
+    store.save()
+
+    assert json.loads(path.read_text(encoding="utf-8"))["sessions"] == ["main", "учёба"]
+    assert not (tmp_path / "a" / "b" / "config.json.tmp").exists()
+    assert ConfigStore(str(path)).data["sessions"] == ["main", "учёба"]
+
+
+def test_save_failure_does_not_raise(tmp_path):
+    # путь, по которому нельзя создать файл: родитель - обычный файл
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    store = ConfigStore(str(blocker / "config.json"))
+    store.data["x"] = 1
+    store.save()  # не должно бросать исключение
