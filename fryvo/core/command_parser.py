@@ -394,6 +394,7 @@ How to type a command
 
   A command that takes an argument (<...>) must be the last one in a chain.
   Typing a bare address like example.com (no spaces) opens it directly.
+  Plain text is not searched automatically: use /FS <query> or /F SEARCH <query>.
 
 Navigation
   /F GO[G] <url>            open a page (OPEN[O] works too)
@@ -436,7 +437,7 @@ Profile (beta)
   /F PROFILE[P]                     show your profile: name, language, search engine
   /F PROFILE[P] SET NAME <name>     change the name
   /F PROFILE[P] SET LANG <code>     page language: ru, en, ky, ru-RU (AUTO = system default)
-                                    applied to the browser after a restart
+                                    applied immediately; open pages are reloaded
   /F PROFILE[P] LOGOUT              sign out of all sites (clears cookies and cache)
 
 System
