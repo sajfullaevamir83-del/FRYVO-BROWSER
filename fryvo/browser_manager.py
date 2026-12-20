@@ -31,6 +31,7 @@ from PyQt6.QtWebEngineCore import (
 from PyQt6.QtGui import QKeySequence, QShortcut
 from fryvo.core.profile import ProfileStore
 from fryvo.core.history_manager import HistoryManager
+from fryvo.core.url_detect import normalize_url
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer, QStandardPaths
 from fryvo.core.ipc import start_ipc_server
 from fryvo.core.paths import (
@@ -208,10 +209,7 @@ def _forget_window_state(name):
 
 
 def _url_to_qurl(url):
-    qurl = QUrl(url)
-    if not qurl.scheme() and not url.startswith("about:"):
-        qurl = QUrl("http://" + url)
-    return qurl
+    return QUrl(normalize_url(url))
 
 
 def get_shared_profile():

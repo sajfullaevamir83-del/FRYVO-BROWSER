@@ -20,6 +20,7 @@ from fryvo.core.search_engines import SearchEngineManager
 from fryvo.core.history_manager import HistoryManager
 from fryvo.core.cmdparse import parse as parse_vim, ParseError
 from fryvo.core.profile import ProfileStore
+from fryvo.core.url_detect import looks_like_url, normalize_url
 from fryvo.core import colors
 
 
@@ -104,9 +105,9 @@ class CommandParser:
         if self.search_mode and not raw_input.startswith("/"):
             return self.cmd_search(raw_input)
 
-        # Авто-детект обычных URL
-        if "." in raw_input and " " not in raw_input and not raw_input.startswith("/"):
-            return self.cmd_go(raw_input)
+        # Авто-детект обычных URL (обычный текст не ищем автоматически)
+        if looks_like_url(raw_input):
+            return self.cmd_go(normalize_url(raw_input))
 
         # Команды в стиле vim (/fx, /fbb, /f3b, /fes ddg) и старый синтаксис (/F ...)
         try:
@@ -122,7 +123,11 @@ class CommandParser:
                     "/F  (or /FRYVO)\n\nExample:\n\n/F S minecraft"
                 )
             else:
-                self.term.print(f"Unknown command or invalid URL: {raw_input}")
+                self.term.print(
+                    f"Not a URL or command: {raw_input}\n"
+                    f"Search it:  /F SEARCH {raw_input}   or   /FS {raw_input}\n"
+                    "Commands:   /F HELP"
+                )
             return
 
         if not commands:
@@ -215,6 +220,7 @@ class CommandParser:
     def cmd_go(self, args, record=True):
         if not args:
             return self.term.print("Missing argument: <url>")
+        args = normalize_url(args)
         # Историю пишет демон по факту успешной загрузки страницы
         # (loadFinished), а не CLI сразу после отправки команды:
         # так туда попадают и клики по ссылкам внутри страницы, и не
