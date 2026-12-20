@@ -163,23 +163,39 @@ class HistoryManager:
 
     def list_history(self, session, term, args=""):
         self.data = self._load()
+        if args.strip().upper() == "ALL":
+            return self._list_all_workspaces(term)
+
         entries = self.data.get(session, [])
         if not entries:
             return term.print(f"No history for workspace '{session}'.")
 
-        show_all = args.strip().upper() == "ALL"
-        limit = len(entries) if show_all else min(self.DEFAULT_LIST_LIMIT, len(entries))
+        limit = min(self.DEFAULT_LIST_LIMIT, len(entries))
         start = len(entries) - limit
 
         term.print(f"History for workspace '{session}' ({len(entries)} total, most recent last):\n")
         for i in range(start, len(entries)):
             term.print(f"  {i + 1:>3}  {entries[i]}")
 
-        if not show_all and start > 0:
+        if start > 0:
             term.print(
                 f"\n  ...{start} earlier entries hidden. "
-                f"Use /F HISTORY LIST ALL to show everything."
+                f"Use /F HISTORY LIST ALL to show history of all workspaces."
             )
+
+    def _list_all_workspaces(self, term):
+        """Полная история каждого воркспейса (для /F HISTORY LIST ALL)."""
+        workspaces = [(name, entries) for name, entries in self.data.items() if entries]
+        if not workspaces:
+            return term.print("No history.")
+        for index, (name, entries) in enumerate(workspaces):
+            if index:
+                term.print("")
+            term.print(
+                f"History for workspace '{name}' ({len(entries)} total, most recent last):\n"
+            )
+            for i, url in enumerate(entries, 1):
+                term.print(f"  {i:>3}  {url}")
 
     def clear(self, session, term):
         with self._locked():

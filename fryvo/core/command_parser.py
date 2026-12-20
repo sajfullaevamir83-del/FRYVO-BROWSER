@@ -215,11 +215,18 @@ class CommandParser:
     def cmd_go(self, args, record=True):
         if not args:
             return self.term.print("Missing argument: <url>")
-        res = send_ipc({"action": "go", "session": self.sm.active_session, "url": args})
+        # Историю пишет демон по факту успешной загрузки страницы
+        # (loadFinished), а не CLI сразу после отправки команды:
+        # так туда попадают и клики по ссылкам внутри страницы, и не
+        # попадают неудачные переходы.
+        res = send_ipc({
+            "action": "go",
+            "session": self.sm.active_session,
+            "url": args,
+            "record": record,
+        })
         if res.get("status") == "ok":
             self.term.print("Opening browser window...")
-            if record and not self.sm.is_private(self.sm.active_session):
-                self.history.record(self.sm.active_session, args)
         else:
             self.term.print(f"Browser Error: {res.get('msg')}")
 
@@ -331,12 +338,14 @@ class CommandParser:
     def cmd_status(self):
         active = self.sm.active_session
         url = "(unknown)"
+        title = ""
 
         res = send_ipc({"action": "get_sessions_info"})
         if res.get("status") == "ok":
             for s in res.get("sessions", []):
                 if s["name"] == active:
                     url = s.get("url", "(unknown)")
+                    title = s.get("title", "")
                     break
         else:
             url = f"(error: {res.get('msg')})"
@@ -345,6 +354,7 @@ class CommandParser:
         self.term.print(
             "FRYVO STATUS\n\n"
             f"  Workspace: {label}\n"
+            f"  Title:     {title or '(no title)'}\n"
             f"  URL:       {url}\n"
             f"  Engine:    {self.engines.current}"
         )
@@ -388,7 +398,7 @@ Search engines
   /F ENGINE[E] DEL[D] <name>        remove an engine
 
 History (kept per workspace, saved to disk)
-  /F HISTORY[Y] LIST[L] [ALL]       show history (ALL: all workspaces)
+  /F HISTORY[Y] LIST[L] [ALL]       current workspace history (ALL: every workspace, no limit)
   /F HISTORY[Y] GO[G] <number>      open an entry from the list
   /F HISTORY[Y] DEL[D] <n> [name]   delete one entry (number from the list)\n  /F HISTORY[Y] CLEAR[C] [name|ALL] clear history of a workspace (default: current) or ALL
 

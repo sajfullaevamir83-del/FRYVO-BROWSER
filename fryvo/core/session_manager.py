@@ -123,12 +123,17 @@ class SessionManager:
     def list_sessions(self, term):
         res = send_ipc({"action": "get_sessions_info"})
         if res.get("status") == "ok":
-            urls = {s["name"]: s["url"] for s in res["sessions"]}
+            infos = {s["name"]: s for s in res["sessions"]}
             term.print("Workspaces:\n")
             for name in self.sessions:
                 active = "●" if name == self.active_session else " "
                 tag = "  (private)" if name in self.private else ""
-                term.print(f"{active} {name:<12} {urls.get(name, 'New Tab')}{tag}")
+                info = infos.get(name, {})
+                url = info.get("url", "New Tab")
+                title = info.get("title") or ""
+                # Заголовок страницы читается лучше, чем голый URL.
+                label = f"{title} — {url}" if title and url != "New Tab" else url
+                term.print(f"{active} {name:<12} {label}{tag}")
         else:
             term.print(f"Failed to fetch workspace info: {res.get('msg')}")
 

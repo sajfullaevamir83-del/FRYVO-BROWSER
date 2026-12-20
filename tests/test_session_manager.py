@@ -210,8 +210,12 @@ def test_list_sessions_shows_urls_and_private_tag(config, fake_ipc, monkeypatch)
             return {
                 "status": "ok",
                 "sessions": [
-                    {"name": "work", "url": "https://work.example"},
-                    {"name": "main", "url": "New Tab"},
+                    {
+                        "name": "work",
+                        "url": "https://work.example",
+                        "title": "Work Page",
+                    },
+                    {"name": "main", "url": "New Tab", "title": ""},
                 ],
             }
         return {"status": "ok"}
@@ -220,7 +224,7 @@ def test_list_sessions_shows_urls_and_private_tag(config, fake_ipc, monkeypatch)
     sm.list_sessions(term)
     out = term.output()
     assert "main" in out
-    assert "https://work.example" in out
+    assert "Work Page — https://work.example" in out
     assert "private1" in out
     assert "(private)" in out
 

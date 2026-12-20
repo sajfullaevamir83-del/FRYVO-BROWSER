@@ -118,6 +118,29 @@ def test_list_history_limit_and_all(tmp_path):
     assert "site24.example" in out
 
 
+def test_list_history_all_shows_every_workspace(tmp_path):
+    history = make_history(tmp_path)
+    history.record("main", "https://a.example")
+    history.record("work", "https://b.example")
+    history.record("work", "https://c.example")
+
+    term = FakeTerm()
+    history.list_history("main", term, "ALL")
+    out = term.output()
+    assert "workspace 'main'" in out
+    assert "workspace 'work'" in out
+    assert "a.example" in out
+    assert "b.example" in out
+    assert "c.example" in out
+
+
+def test_list_history_all_empty(tmp_path):
+    history = make_history(tmp_path)
+    term = FakeTerm()
+    history.list_history("main", term, "ALL")
+    assert "No history" in term.output()
+
+
 def test_list_empty_history(tmp_path):
     history = make_history(tmp_path)
     term = FakeTerm()
