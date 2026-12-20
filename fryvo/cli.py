@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -19,11 +19,11 @@ import os
 import subprocess
 import time
 import atexit
-from forge.core.ipc import send_ipc, SOCK_PATH
-from forge.core.command_parser import CommandParser
-from forge.core.session_manager import SessionManager
-from forge.core.config import ConfigStore
-from forge.core import colors, inputline
+from fryvo.core.ipc import send_ipc, SOCK_PATH
+from fryvo.core.command_parser import CommandParser
+from fryvo.core.session_manager import SessionManager
+from fryvo.core.config import ConfigStore
+from fryvo.core import colors, inputline
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
 # only GNU Readline does. Importing it patches input() to support
@@ -32,7 +32,7 @@ from forge.core import colors, inputline
 try:
     import readline
 
-    _HISTORY_FILE = os.path.expanduser("~/.local/state/forge/history")
+    _HISTORY_FILE = os.path.expanduser("~/.local/state/fryvo/history")
     os.makedirs(os.path.dirname(_HISTORY_FILE), exist_ok=True)
     try:
         readline.read_history_file(_HISTORY_FILE)
@@ -73,7 +73,7 @@ def ensure_browser_manager():
 
     # Daemonize the browser manager
     subprocess.Popen(
-        [sys.executable, "-m", "forge.browser_manager"],
+        [sys.executable, "-m", "fryvo.browser_manager"],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -94,7 +94,7 @@ def ensure_browser_manager():
 
 BANNER = [
     "╭──────────────────────────────────────────────────────────────╮",
-    "│                         FORGE                                │",
+    "│                         FRYVO                                │",
     "│                  Terminal Web Browser                        │",
     "╰──────────────────────────────────────────────────────────────╯",
 ]

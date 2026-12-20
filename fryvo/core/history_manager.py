@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -18,13 +18,13 @@ import json
 import os
 from pathlib import Path
 
-from forge.core.paths import profile_data_dir
+from fryvo.core.paths import profile_data_dir
 
 
 class HistoryManager:
     """
     История переходов по каждому рабочему пространству. Хранится в данных
-    профиля пользователя (~/.local/share/forge/profiles/default/history.json),
+    профиля пользователя (~/.local/share/fryvo/profiles/default/history.json),
     то есть вне папки проекта и не попадает в git:
     {"<пространство>": ["url1", "url2", ...]}.
 

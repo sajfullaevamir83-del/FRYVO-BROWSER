@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Где FORGE хранит данные пользователя.
+"""Где FRYVO хранит данные пользователя.
 
 Всё лежит в домашней папке пользователя, а не в папке проекта, поэтому
 история, куки и прочее не могут попасть в git-репозиторий.
@@ -27,9 +27,9 @@ DEFAULT_PROFILE = "default"
 
 def data_home():
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / "forge"
+    return Path(base) / "fryvo"
 
 
 def profile_data_dir(profile=DEFAULT_PROFILE):
-    """Папка данных профиля: ~/.local/share/forge/profiles/<профиль>."""
+    """Папка данных профиля: ~/.local/share/fryvo/profiles/<профиль>."""
     return data_home() / "profiles" / profile

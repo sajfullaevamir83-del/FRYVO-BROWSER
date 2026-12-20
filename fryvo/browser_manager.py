@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -22,11 +22,11 @@ from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
 from PyQt6.QtGui import QKeySequence, QShortcut
-from forge.core.profile import ProfileStore
+from fryvo.core.profile import ProfileStore
 from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer
-from forge.core.ipc import start_ipc_server
+from fryvo.core.ipc import start_ipc_server
 
-# Must match forge.core.session_manager's validation - workspace names come
+# Must match fryvo.core.session_manager's validation - workspace names come
 # from the CLI, so keep them to a safe, boring charset.
 _NAME_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 
@@ -35,7 +35,7 @@ _NAME_RE = re.compile(r'^[A-Za-z0-9_-]+$')
 QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
 
-STATE_DIR = os.path.expanduser("~/.local/state/forge")
+STATE_DIR = os.path.expanduser("~/.local/state/fryvo")
 
 _shared_profile = None
 
@@ -90,7 +90,7 @@ class SessionWindow(QMainWindow):
         super().__init__()
         self.name = name
         self.private = private
-        self.setWindowTitle(f"FORGE - private:{name}" if private else f"FORGE - {name}")
+        self.setWindowTitle(f"FRYVO - private:{name}" if private else f"FRYVO - {name}")
         self.resize(1024, 768)
 
         if private:
@@ -274,7 +274,7 @@ def handle_ipc_main_thread(request):
 
 class IPCBridge(QObject):
     """Marshals IPC requests from the background socket thread (see
-    forge.core.ipc.start_ipc_server) onto the Qt main thread.
+    fryvo.core.ipc.start_ipc_server) onto the Qt main thread.
 
     Qt/QtWebEngine objects are NOT thread-safe - windows, profiles and
     pages must only be created/touched on the thread running app.exec().

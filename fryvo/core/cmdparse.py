@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -21,7 +21,7 @@ parse(line) превращает строку в список команд, гд
 Так существующий обработчик команд менять не нужно.
 
 Возвращает:
-  None  -- строка не начинается с /f или /forge (это не команда)
+  None  -- строка не начинается с /f или /fryvo (это не команда)
   []    -- голый /f без команды
   [[...], [...]] -- одна или несколько команд
 """
@@ -75,7 +75,7 @@ FULL_WORDS = {
     "history", "session", "workspace", "status", "help", "version", "exit",
 }
 
-_PREFIX = re.compile(r"^/(forge(?=\s|$)|f)", re.IGNORECASE)
+_PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
 
 
 def parse(line):

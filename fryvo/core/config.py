@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -20,13 +20,13 @@ import os
 
 class ConfigStore:
     """
-    Простое персистентное хранилище настроек Forge.
+    Простое персистентное хранилище настроек Fryvo.
     Читает/пишет один JSON-файл. Ничего не знает о том, что в нём лежит -
     остальные модули (SessionManager, SearchEngineManager, HistoryManager)
     сами читают и пишут свои ключи в self.data.
     """
 
-    DEFAULT_PATH = os.path.expanduser("~/.config/forge/config.json")
+    DEFAULT_PATH = os.path.expanduser("~/.config/fryvo/config.json")
 
     def __init__(self, path=None):
         self.path = path or self.DEFAULT_PATH

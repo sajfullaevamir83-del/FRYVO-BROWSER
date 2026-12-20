@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -14,13 +14,13 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-from forge import __version__
-from forge.core.ipc import send_ipc
-from forge.core.search_engines import SearchEngineManager
-from forge.core.history_manager import HistoryManager
-from forge.core.cmdparse import parse as parse_vim, ParseError
-from forge.core.profile import ProfileStore
-from forge.core import colors
+from fryvo import __version__
+from fryvo.core.ipc import send_ipc
+from fryvo.core.search_engines import SearchEngineManager
+from fryvo.core.history_manager import HistoryManager
+from fryvo.core.cmdparse import parse as parse_vim, ParseError
+from fryvo.core.profile import ProfileStore
+from fryvo.core import colors
 
 
 class CommandParser:
@@ -87,7 +87,7 @@ class CommandParser:
                 ("dim", "]"), ("yellow", "> "),
             ]
         return [
-            ("orange", "forge"), ("dim", "["), (name_style, name),
+            ("orange", "fryvo"), ("dim", "["), (name_style, name),
             ("dim", "]"), ("orange", "> "),
         ]
 
@@ -118,8 +118,8 @@ class CommandParser:
         if commands is None:
             if raw_input.startswith("/"):
                 self.term.print(
-                    "Invalid command prefix.\n\nAll FORGE commands must begin with:\n\n"
-                    "/F  (or /FORGE)\n\nExample:\n\n/F S minecraft"
+                    "Invalid command prefix.\n\nAll FRYVO commands must begin with:\n\n"
+                    "/F  (or /FRYVO)\n\nExample:\n\n/F S minecraft"
                 )
             else:
                 self.term.print(f"Unknown command or invalid URL: {raw_input}")
@@ -203,14 +203,14 @@ class CommandParser:
         elif cmd_full == "HELP":
             self.cmd_help()
         elif cmd_full == "VERSION":
-            self.term.print(f"FORGE Browser v{__version__}")
+            self.term.print(f"FRYVO Browser v{__version__}")
         elif cmd_full == "EXIT":
-            self.term.print("Exiting FORGE...")
+            self.term.print("Exiting FRYVO...")
             send_ipc({"action": "exit"})
             import sys
             sys.exit(0)
         else:
-            self.term.print(f"Unknown FORGE command: {cmd_base}")
+            self.term.print(f"Unknown FRYVO command: {cmd_base}")
 
     def cmd_go(self, args, record=True):
         if not args:
@@ -321,7 +321,7 @@ class CommandParser:
                 self.user.set_lang(value)
                 self.term.print(
                     f"Language set to: {self.user.lang_label()}\n"
-                    "Restart FORGE (/FX, then run it again) to apply it to the browser."
+                    "Restart FRYVO (/FX, then run it again) to apply it to the browser."
                 )
             else:
                 self.term.print(f"Unknown profile setting: {parts[1]} (use NAME or LANG)")
@@ -343,7 +343,7 @@ class CommandParser:
 
         label = f"{active} (private)" if self.sm.is_private(active) else active
         self.term.print(
-            "FORGE STATUS\n\n"
+            "FRYVO STATUS\n\n"
             f"  Workspace: {label}\n"
             f"  URL:       {url}\n"
             f"  Engine:    {self.engines.current}"
@@ -352,10 +352,10 @@ class CommandParser:
     def cmd_help(self):
         # Справка печатается уже раскрашенной, без автоподсветки
         out = getattr(self.term, "print_raw", self.term.print)
-        out(colors.highlight_help("""FORGE COMMANDS
+        out(colors.highlight_help("""FRYVO COMMANDS
 
 How to type a command
-  Start with /F (or /FORGE). The space after it is optional.
+  Start with /F (or /FRYVO). The space after it is optional.
   Every word has a one-letter short form shown in [brackets].
   Short letters can be chained, and a number repeats a command (vim style):
 
@@ -399,9 +399,9 @@ Workspaces (a named browser window with its own page and history)
   /F WORKSPACE[W] USE[U] <name>     switch to a workspace
   /F WORKSPACE[W] CLOSE[D] <name>   close a workspace (the current one too)
   Names: Latin letters, digits, - and _ (study, work-2).
-  The active workspace is shown in the prompt: forge[main]>
+  The active workspace is shown in the prompt: fryvo[main]>
   Private workspace: its own cookies and logins (not the profile's), no
-  history, nothing saved, wiped when FORGE exits. Prompt: forge[private:name]>
+  history, nothing saved, wiped when FRYVO exits. Prompt: fryvo[private:name]>
   /F SESSION ... still works as the old name for /F WORKSPACE.
 
 Profile (beta)
@@ -415,4 +415,4 @@ System
   /F STATUS[I]     current workspace, URL and engine
   /F HELP[H]       this help
   /F VERSION[V]    version
-  /F EXIT[X]       close FORGE"""))
+  /F EXIT[X]       close FRYVO"""))

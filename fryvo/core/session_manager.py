@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -15,7 +15,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import re
-from forge.core.ipc import send_ipc
+from fryvo.core.ipc import send_ipc
 
 # Session names end up in filesystem paths (profile/cache dirs) on the
 # browser_manager side, so keep them to a safe, boring charset.
@@ -27,7 +27,7 @@ class SessionManager:
         self.config = config
 
         # Приватные рабочие пространства живут только в памяти:
-        # в конфиг они не попадают и после выхода из FORGE исчезают.
+        # в конфиг они не попадают и после выхода из FRYVO исчезают.
         self.private = set()
 
         saved_sessions = None
@@ -88,7 +88,7 @@ class SessionManager:
             if private:
                 term.print(
                     f"Created private workspace: {name}\n"
-                    "It has its own cookies, keeps no history and is wiped when FORGE exits."
+                    "It has its own cookies, keeps no history and is wiped when FRYVO exits."
                 )
             else:
                 term.print(f"Created workspace: {name}")

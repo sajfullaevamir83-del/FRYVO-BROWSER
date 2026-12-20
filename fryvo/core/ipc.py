@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -20,8 +20,8 @@ import json
 import threading
 
 # Strictly local, user-specific socket path
-SOCK_DIR = os.path.expanduser("~/.local/state/forge")
-SOCK_PATH = os.path.join(SOCK_DIR, "forge.sock")
+SOCK_DIR = os.path.expanduser("~/.local/state/fryvo")
+SOCK_PATH = os.path.join(SOCK_DIR, "fryvo.sock")
 
 
 def send_ipc(request, timeout=2.0):

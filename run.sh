@@ -1,6 +1,6 @@
 #!/bin/bash
 if [ ! -d "venv" ]; then
-    echo "Setting up FORGE environment..."
+    echo "Setting up FRYVO environment..."
     python3 -m venv venv
     source venv/bin/activate
     pip install PyQt6 PyQt6-WebEngine prompt_toolkit
@@ -11,4 +11,4 @@ else
 fi
 
 export PYTHONPATH=$(pwd)
-python3 -m forge.cli
+python3 -m fryvo.cli

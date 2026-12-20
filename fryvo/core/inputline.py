@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -21,20 +21,20 @@
 красным. Серым дописывается подсказка из истории (→ принимает её).
 
 Если prompt_toolkit не установлен или вывод не в терминале, create_reader()
-возвращает None, и FORGE работает через обычный input() с readline.
+возвращает None, и FRYVO работает через обычный input() с readline.
 """
 import os
 import re
 
-from forge.core import colors
-from forge.core.cmdparse import COMMANDS, GROUPS, FULL_WORDS
+from fryvo.core import colors
+from fryvo.core.cmdparse import COMMANDS, GROUPS, FULL_WORDS
 
-_PREFIX = re.compile(r"^/(forge(?=\s|$)|f)", re.IGNORECASE)
+_PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
 
 # Полное слово группы -> буква группы в GROUPS
 _FULL_GROUPS = {"engine": "e", "history": "y", "workspace": "w", "session": "w"}
 
-HISTORY_FILE = os.path.expanduser("~/.local/state/forge/history_input")
+HISTORY_FILE = os.path.expanduser("~/.local/state/fryvo/history_input")
 
 # Те же цвета, что и в colors.py, в формате prompt_toolkit
 PT_STYLE = {
@@ -121,7 +121,7 @@ def highlight_line(text, search_mode=False):
     m = _PREFIX.match(stripped)
     if not m:
         if stripped.startswith("/"):
-            return [("class:error", text)]  # префикс должен быть /F или /FORGE
+            return [("class:error", text)]  # префикс должен быть /F или /FRYVO
         if search_mode:
             return [("", text)]  # поисковый запрос
         if "." in stripped and " " not in stripped:
@@ -167,7 +167,7 @@ def create_reader(is_search, **session_kwargs):
     except ImportError:
         return None
 
-    class ForgeLexer(Lexer):
+    class FryvoLexer(Lexer):
         def lex_document(self, document):
             frags = highlight_line(document.text, is_search())
 
@@ -181,7 +181,7 @@ def create_reader(is_search, **session_kwargs):
         session = PromptSession(
             history=FileHistory(HISTORY_FILE),
             auto_suggest=AutoSuggestFromHistory(),
-            lexer=ForgeLexer(),
+            lexer=FryvoLexer(),
             style=Style.from_dict({**PT_STYLE, "auto-suggestion": "#6c6c6c"}),
             **session_kwargs,
         )

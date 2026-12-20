@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -14,10 +14,10 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Цвета и подсветка для терминала FORGE.
+"""Цвета и подсветка для терминала FRYVO.
 
 Цвета включаются, только если вывод идёт в настоящий терминал. Отключить:
-NO_COLOR=1 (общепринятый способ) или FORGE_COLOR=0. В файл и в пайп
+NO_COLOR=1 (общепринятый способ) или FRYVO_COLOR=0. В файл и в пайп
 цвета не попадают.
 """
 import os
@@ -26,7 +26,7 @@ import sys
 
 
 def _enabled():
-    if os.environ.get("NO_COLOR") or os.environ.get("FORGE_COLOR") == "0":
+    if os.environ.get("NO_COLOR") or os.environ.get("FRYVO_COLOR") == "0":
         return False
     if os.environ.get("TERM") == "dumb":
         return False
@@ -103,7 +103,7 @@ def decorate(text):
 # ---------- справка ----------
 _HELP_TOKEN = re.compile(
     r"""
-    (?P<cmd>/F(?:ORGE)?[A-Za-z0-9]*)   # /F, /FORGE, /FBB, /F3B
+    (?P<cmd>/F(?:RYVO)?[A-Za-z0-9]*)   # /F, /FRYVO, /FBB, /F3B
   | (?P<key>\[[A-Z]\])                 # [B] - короткая буква
   | (?P<arg><[^>\n]+>)                 # <url>
   | (?P<opt>\[[^\]\n]*\])              # [ALL], [name] - необязательное
@@ -111,7 +111,7 @@ _HELP_TOKEN = re.compile(
     """,
     re.X,
 )
-_NOT_COMMANDS = {"URL", "OK", "RU", "FORGE"}
+_NOT_COMMANDS = {"URL", "OK", "RU", "FRYVO"}
 
 
 def highlight_help(text):

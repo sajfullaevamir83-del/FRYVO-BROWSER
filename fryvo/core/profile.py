@@ -1,4 +1,4 @@
-# FORGE Browser Terminal Edition
+# FRYVO Browser Terminal Edition
 # Copyright (C) 2026 FORGENYX
 #
 # This program is free software: you can redistribute it and/or modify
@@ -14,9 +14,9 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Профиль пользователя FORGE (бета): имя и язык страниц.
+"""Профиль пользователя FRYVO (бета): имя и язык страниц.
 
-Хранится в ~/.config/forge/profile.json (или в $XDG_CONFIG_HOME/forge),
+Хранится в ~/.config/fryvo/profile.json (или в $XDG_CONFIG_HOME/fryvo),
 то есть вне проекта и не попадает в git.
 """
 import json
@@ -41,7 +41,7 @@ _LANG_RE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$")
 
 def _config_dir():
     base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "forge"
+    return Path(base) / "fryvo"
 
 
 def normalize_lang(code):
@@ -128,7 +128,7 @@ class ProfileStore:
         return f"{self.lang} ({name})" if name else self.lang
 
     def card(self, engine):
-        title = "FORGE · Profile (beta)"
+        title = "FRYVO · Profile (beta)"
         rows = [
             f"Hello, {self.name}!",
             "",
