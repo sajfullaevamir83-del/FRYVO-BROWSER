@@ -298,6 +298,19 @@ def test_cmd_zoom_errors(parser, monkeypatch):
     assert "Browser Error: boom" in term.output()
 
 
+def test_help_mentions_tab_find_and_zoom(parser):
+    p, term = parser
+    p.parse("/f help")
+    out = term.output()
+    assert "Tab" in out
+    assert "/F FIND <text>" in out
+    assert "/F FIND NEXT" in out
+    assert "/F FIND PREV" in out
+    assert "/F FIND CLEAR" in out
+    assert "/F ZOOM IN|OUT|RESET|<N>" in out
+    assert "zoom" in out
+
+
 def test_completion_context(parser):
     p, term = parser
     p.sm.sessions = ["main", "study", "secret"]

@@ -32,6 +32,14 @@ fryvo[main]> /fbb
   приватные профили обновляются, открытые страницы перезагружаются.
 - **Командный язык в стиле vim** — цепочки коротких команд, повторы числом,
   автодополнение из истории, подсветка ввода и справки.
+- **Tab-автодополнение** — команды и группы (`/fg`, `/fes`, …), полные слова,
+  имена рабочих пространств (включая приватные), движки и их алиасы, а также
+  URL из истории текущего пространства (свежие сверху). Меню открывается
+  только по Tab, без подсказок во время набора.
+- **Поиск по странице** — `/F FIND <текст>`, переходы `NEXT`/`PREV` и
+  `CLEAR`; CLI показывает `Match N of M` или `Not found`.
+- **Масштаб** — `/F ZOOM IN|OUT|RESET|<N>` и клавиши `Ctrl++`, `Ctrl+-`,
+  `Ctrl+0`; шаг ×1.1, предел 25–500%. Текущий масштаб виден в `/fi`.
 - **Полноэкранный режим** — F11 и кнопка плеера на страницах.
 
 ## Требования
@@ -71,6 +79,9 @@ PYTHONPATH=. python3 -m fryvo.cli
 | `/fs запрос` | поиск текущим движком; `/fs` без запроса — режим поиска |
 | `/fb`, `/ff`, `/fr` | назад, вперёд, обновить |
 | `/fbb`, `/f3b`, `/fbr` | цепочки: назад дважды, назад 3 раза, назад и обновить |
+| `/f find текст` | найти текст на странице |
+| `/f find next`, `/f find prev`, `/f find clear` | следующий/предыдущий матч, сбросить подсветку |
+| `/f zoom in`, `/f zoom out`, `/f zoom reset`, `/f zoom 150` | масштаб страницы (25–500%); также `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | `/fwc study` | создать пространство `study` (`/F WORKSPACE CREATE`) |
 | `/fwp` | создать приватное пространство |
 | `/fwl`, `/fwu study`, `/fwd study` | список, переход, закрытие пространства |
@@ -78,10 +89,11 @@ PYTHONPATH=. python3 -m fryvo.cli
 | `/fes ddg` | выбрать движок (`/F ENGINE SET`) |
 | `/fea name https://…?q={q}` | добавить свой движок |
 | `/fp` | профиль: имя, язык, выход из аккаунтов |
-| `/fi` | статус: пространство, URL, движок |
+| `/fi` | статус: пространство, URL, движок, масштаб |
 | `/fh` | полная справка |
 | `/fx` | выход |
 
+Tab дополняет команды и их аргументы (пространства, движки, URL из истории).
 Полная справка со всеми формами команд — `/fh` внутри FRYVO.
 
 ## Где хранятся данные
@@ -114,7 +126,8 @@ PYTHONPATH=. python3 -m fryvo.cli
 - `fryvo/browser_manager.py` — Qt-демон: окна, профили, навигация, IPC.
 - `fryvo/core/command_parser.py` — выполнение команд.
 - `fryvo/core/cmdparse.py` — vim-подобный разбор строк (`/f3b` → `back ×3`).
-- `fryvo/core/inputline.py` — подсветка ввода и подсказки (prompt_toolkit).
+- `fryvo/core/completion.py` — чистое Tab-автодополнение (`complete(line, cursor, ctx)`).
+- `fryvo/core/inputline.py` — подсветка ввода, подсказки и меню дополнения (prompt_toolkit).
 - `fryvo/core/ipc.py` — Unix-сокет между CLI и демоном.
 - `fryvo/core/session_manager.py` — рабочие пространства.
 - `fryvo/core/url_detect.py` — распознавание и нормализация URL.
@@ -139,6 +152,16 @@ PYTHONPATH=. python3 -m fryvo.cli
 ```bash
 ./venv/bin/pip install pytest
 ./venv/bin/python -m pytest
+```
+
+Qt-логика (поиск по странице и масштаб) дополнительно проверяется
+offscreen-скриптами без реального дисплея:
+
+```bash
+QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \
+  ./venv/bin/python tests/offscreen_find.py
+QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \
+  ./venv/bin/python tests/offscreen_zoom.py
 ```
 
 Заголовки лицензии GPL v3 расставляются скриптом `add_license_header.py`.

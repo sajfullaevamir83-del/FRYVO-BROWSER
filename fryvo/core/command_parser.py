@@ -482,6 +482,8 @@ How to type a command
   A command that takes an argument (<...>) must be the last one in a chain.
   Typing a bare address like example.com (no spaces) opens it directly.
   Plain text is not searched automatically: use /FS <query> or /F SEARCH <query>.
+  Press Tab to complete commands (/fg, /fes, ...), full words, workspace
+  names, engines/aliases and URLs from the current workspace history.
 
 Navigation
   /F GO[G] <url>            open a page (OPEN[O] works too)
@@ -496,6 +498,16 @@ Search mode
   search[workspace|engine]> and anything you type without /F is searched.
   Commands still work inside it (/FB, /FES ddg, ...); use /FG to open a URL.
   A bare /F leaves search mode.
+
+Find on page
+  /F FIND <text>            find text on the page (shows "Match N of M")
+  /F FIND NEXT              next match
+  /F FIND PREV              previous match
+  /F FIND CLEAR             clear search highlighting
+
+Zoom
+  /F ZOOM IN|OUT|RESET|<N>  zoom page: step x1.1, reset, or set percent
+                            (limits 25-500%); also Ctrl++, Ctrl+-, Ctrl+0
 
 Search engines
   /F ENGINE[E] LIST[L]              show engines
@@ -528,7 +540,7 @@ Profile (beta)
   /F PROFILE[P] LOGOUT              sign out of all sites (clears cookies and cache)
 
 System
-  /F STATUS[I]     current workspace, URL and engine
+  /F STATUS[I]     current workspace, URL, engine and zoom
   /F HELP[H]       this help
   /F VERSION[V]    version
   /F EXIT[X]       close FRYVO"""))
