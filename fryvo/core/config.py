@@ -37,9 +37,12 @@ class ConfigStore:
     def _load(self):
         try:
             with open(self.path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except (FileNotFoundError, json.JSONDecodeError):
+                data = json.load(f)
+        except (OSError, ValueError):
+            # Нет файла, нет прав, путь занят файлом, битый JSON -
+            # в любом случае стартуем с пустыми настройками.
             return {}
+        return data if isinstance(data, dict) else {}
 
     def save(self):
         try:
