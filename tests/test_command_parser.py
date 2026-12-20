@@ -160,6 +160,76 @@ def test_parse_dispatches_vim_chain(parser, monkeypatch):
     assert [c["action"] for c in calls] == ["reload", "reload"]
 
 
+def test_cmd_find_search_and_report(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        return {"status": "ok", "matches": 7, "active": 2}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.parse("/F FIND hello world")
+    assert calls[-1] == {
+        "action": "find",
+        "session": "main",
+        "text": "hello world",
+    }
+    assert "Match 2 of 7" in term.output()
+
+
+def test_cmd_find_next_prev_clear(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        return {"status": "ok", "matches": 3, "active": 1}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.parse("/f find next")
+    assert calls[-1] == {"action": "find", "session": "main", "next": True}
+
+    p.parse("/F FIND PREV")
+    assert calls[-1] == {"action": "find", "session": "main", "prev": True}
+
+    p.parse("/f find clear")
+    assert calls[-1] == {"action": "find", "session": "main", "clear": True}
+    assert "Find cleared" in term.output()
+
+    # "next steps" - это текст поиска, а не команда NEXT
+    p.parse("/F FIND next steps")
+    assert calls[-1] == {
+        "action": "find",
+        "session": "main",
+        "text": "next steps",
+    }
+
+
+def test_cmd_find_not_found_and_errors(parser, monkeypatch):
+    p, term = parser
+    monkeypatch.setattr(
+        cp_module,
+        "send_ipc",
+        lambda req, timeout=2.0: {"status": "ok", "matches": 0, "active": 0},
+    )
+    p.parse("/F FIND zzz")
+    assert "Not found" in term.output()
+
+    monkeypatch.setattr(
+        cp_module,
+        "send_ipc",
+        lambda req, timeout=2.0: {"status": "error", "msg": "boom"},
+    )
+    p.parse("/F FIND qqq")
+    assert "Browser Error: boom" in term.output()
+
+    term2 = FakeTerm()
+    p.term = term2
+    p.parse("/F FIND")
+    assert "Usage: /F FIND" in term2.output()
+
+
 def test_completion_context(parser):
     p, term = parser
     p.sm.sessions = ["main", "study", "secret"]

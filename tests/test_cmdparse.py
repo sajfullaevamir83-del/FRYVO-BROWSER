@@ -74,6 +74,13 @@ def test_full_words():
     assert parse("/fryvo workspace list") == [["workspace", "list"]]
 
 
+def test_find_full_word():
+    assert parse("/F FIND hello world") == [["FIND", "hello", "world"]]
+    assert parse("/f find next") == [["find", "next"]]
+    assert parse("/ffind clear") == [["find", "clear"]]
+    assert parse("/F FIND") == [["FIND"]]
+
+
 def test_search_keeps_query_words():
     assert parse("/fs как работает dns") == [["search", "как", "работает", "dns"]]
     assert parse("/fs") == [["search"]]

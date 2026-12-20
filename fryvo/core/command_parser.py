@@ -194,6 +194,8 @@ class CommandParser:
             self.cmd_search(sub_args)
         elif cmd_full in ["BACK", "FORWARD", "RELOAD"]:
             self.send_nav(cmd_full.lower())
+        elif cmd_full == "FIND":
+            self.cmd_find(sub_args)
         elif cmd_full == "SESSION_CREATE":
             self.sm.create(sub_args, self.term)
         elif cmd_full == "SESSION_PRIVATE":
@@ -317,6 +319,33 @@ class CommandParser:
             )
         else:
             self.term.print(f"Browser Error: {res.get('msg')}")
+
+    def cmd_find(self, args):
+        arg = (args or "").strip()
+        if not arg:
+            return self.term.print(
+                "Usage: /F FIND <text> | /F FIND NEXT | /F FIND PREV | /F FIND CLEAR"
+            )
+        request = {"action": "find", "session": self.sm.active_session}
+        upper = arg.upper()
+        if upper == "NEXT":
+            request["next"] = True
+        elif upper == "PREV":
+            request["prev"] = True
+        elif upper == "CLEAR":
+            request["clear"] = True
+        else:
+            request["text"] = arg
+        res = send_ipc(request)
+        if res.get("status") != "ok":
+            return self.term.print(f"Browser Error: {res.get('msg')}")
+        if request.get("clear"):
+            return self.term.print("Find cleared.")
+        matches = res.get("matches", 0)
+        if matches:
+            self.term.print(f"Match {res.get('active', 0)} of {matches}")
+        else:
+            self.term.print("Not found")
 
     def send_nav(self, action):
         res = send_ipc({"action": action, "session": self.sm.active_session})

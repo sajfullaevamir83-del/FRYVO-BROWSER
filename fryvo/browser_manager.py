@@ -32,7 +32,15 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from fryvo.core.profile import ProfileStore, build_accept_language, normalize_lang
 from fryvo.core.history_manager import HistoryManager
 from fryvo.core.url_detect import normalize_url
-from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer, QStandardPaths
+from PyQt6.QtCore import (
+    QUrl,
+    Qt,
+    QObject,
+    pyqtSignal,
+    QTimer,
+    QStandardPaths,
+    QEventLoop,
+)
 from fryvo.core.ipc import start_ipc_server
 from fryvo.core.lock import FileLock, LockHeldError
 from fryvo.core.paths import (
@@ -283,6 +291,51 @@ class FryvoPage(QWebEnginePage):
         return self
 
 
+FIND_TIMEOUT_MS = 2000
+
+
+def _find_on_page(page, text, backward=False, timeout_ms=FIND_TIMEOUT_MS):
+    """Вызывает page.findText() и ждёт findTextFinished через QEventLoop.
+
+    Возвращает {"matches": N, "active": M} или None по таймауту.
+    """
+    flags = (
+        QWebEnginePage.FindFlag.FindBackward
+        if backward
+        else QWebEnginePage.FindFlag(0)
+    )
+    result = {"done": False, "matches": 0, "active": 0}
+    loop = QEventLoop()
+
+    def on_finished(found):
+        result["done"] = True
+        result["matches"] = found.numberOfMatches()
+        result["active"] = found.activeMatch()
+        loop.quit()
+
+    page.findTextFinished.connect(on_finished)
+    timer = QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(loop.quit)
+    timer.start(timeout_ms)
+    try:
+        page.findText(text, flags)
+        if not result["done"]:
+            loop.exec()
+    finally:
+        timer.stop()
+        try:
+            page.findTextFinished.disconnect(on_finished)
+        except (TypeError, RuntimeError):
+            pass
+    if not result["done"]:
+        return None
+    return {
+        "matches": int(result["matches"]),
+        "active": int(result["active"]),
+    }
+
+
 class SessionWindow(QMainWindow):
     def __init__(self, name, private=False):
         super().__init__()
@@ -315,6 +368,8 @@ class SessionWindow(QMainWindow):
         # Переход из истории (/F HISTORY GO) не должен создавать дубликат
         # записи в истории - следующий успешный loadFinished пропускаем.
         self._skip_record = False
+        # Последний запрос поиска по странице (для NEXT/PREV)
+        self._find_text = ""
 
         # Полный экран: кнопка на странице (YouTube и др.) и клавиша F11
         self._fs_was_full = False
@@ -408,6 +463,7 @@ class SessionWindow(QMainWindow):
 
     def navigate(self, url, record=True):
         self._skip_record = not record
+        self._find_text = ""
         self.page.setUrl(_url_to_qurl(url))
         self._grab_focus()
 
@@ -442,6 +498,18 @@ class SessionWindow(QMainWindow):
 
     def reload(self):
         self.page.triggerAction(QWebEnginePage.WebAction.Reload)
+
+    def find_text(self, text=None, backward=False):
+        """Найти text на странице; без text повторяет прошлый запрос."""
+        if text is not None:
+            self._find_text = text
+        if not self._find_text:
+            return None
+        return _find_on_page(self.page, self._find_text, backward=backward)
+
+    def clear_find(self):
+        self._find_text = ""
+        return _find_on_page(self.page, "")
 
     def closeEvent(self, event):
         # Hide instead of destroying to preserve state if user clicks 'X'
@@ -516,6 +584,32 @@ def handle_ipc_main_thread(request):
         if session in windows:
             windows[session].reload()
         return {"status": "ok"}
+    elif action == "find":
+        if session not in windows:
+            return {
+                "status": "error",
+                "msg": f"No open window for workspace '{session}'",
+            }
+        win = windows[session]
+        if request.get("clear"):
+            res = win.clear_find()
+            if res is None:
+                return {"status": "error", "msg": "Find request timed out"}
+            return {"status": "ok", "matches": 0, "active": 0}
+        if request.get("next") or request.get("prev"):
+            if not win._find_text:
+                return {"status": "error", "msg": "No active search"}
+            res = win.find_text(backward=bool(request.get("prev")))
+        else:
+            text = request.get("text")
+            if text is None:
+                text = request.get("query")
+            if not isinstance(text, str) or not text:
+                return {"status": "error", "msg": "Missing search text"}
+            res = win.find_text(text)
+        if res is None:
+            return {"status": "error", "msg": "Find request timed out"}
+        return {"status": "ok", "matches": res["matches"], "active": res["active"]}
     elif action == "close_session":
         if session in windows:
             win = windows[session]
