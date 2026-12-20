@@ -161,6 +161,35 @@ def test_clean_ignores_bad_shapes(tmp_path):
     assert history.data == {"main": ["https://a.example"]}
 
 
+def test_second_instance_sees_records_without_restart(tmp_path):
+    # как CLI и демон: два экземпляра над одним файлом
+    cli = make_history(tmp_path)
+    daemon = make_history(tmp_path)
+
+    cli.record("main", "https://a.example")
+    assert daemon.get_url("main", 1) == "https://a.example"
+
+    # запись из второго экземпляра не затирает первую
+    daemon.record("main", "https://b.example")
+    cli.record("main", "https://c.example")
+    assert HistoryManager(path=tmp_path / "history.json").data["main"] == [
+        "https://a.example",
+        "https://b.example",
+        "https://c.example",
+    ]
+
+
+def test_clear_sees_external_records(tmp_path):
+    cli = make_history(tmp_path)
+    daemon = make_history(tmp_path)
+    cli.record("main", "https://a.example")
+    daemon.record("main", "https://b.example")
+
+    term = FakeTerm()
+    cli.clear("main", term)
+    assert HistoryManager(path=tmp_path / "history.json").data["main"] == []
+
+
 def test_migrates_legacy_history_from_config(tmp_path):
     config = ConfigStore(str(tmp_path / "config.json"))
     config.data["history"] = {"main": ["https://old.example"]}

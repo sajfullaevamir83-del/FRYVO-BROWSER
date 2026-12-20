@@ -14,9 +14,15 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import contextlib
 import json
 import os
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # не Linux - работаем без блокировки
+    fcntl = None
 
 from fryvo.core.paths import profile_data_dir
 
@@ -40,10 +46,33 @@ class HistoryManager:
     def __init__(self, config=None, path=None):
         self.config = config
         self.path = Path(path) if path else profile_data_dir() / "history.json"
+        self.lock_path = self.path.with_name(self.path.name + ".lock")
         existed = self.path.exists()
         self.data = self._load()
         if not existed:
             self._migrate_from_config()
+
+    @contextlib.contextmanager
+    def _locked(self):
+        """Эксклюзивная блокировка history.json для нескольких процессов.
+
+        Историю пишут и CLI (удаление/очистка), и демон (переходы по
+        ссылкам внутри страниц), поэтому каждое изменение делает
+        read-modify-write под flock, а не по устаревшей копии в памяти.
+        """
+        if fcntl is None:
+            yield
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
 
     # ---------- хранение ----------
     def _load(self):
@@ -103,31 +132,37 @@ class HistoryManager:
     def record(self, session, url):
         if not session or not url:
             return
-        entries = self.data.setdefault(session, [])
-        if entries and entries[-1] == url:
-            # Не дублируем подряд идущие одинаковые переходы
-            # (например, /F RELOAD не должен раздувать историю).
-            return
-        entries.append(url)
-        if len(entries) > self.MAX_PER_SESSION:
-            del entries[: len(entries) - self.MAX_PER_SESSION]
-        self._save()
+        with self._locked():
+            self.data = self._load()
+            entries = self.data.setdefault(session, [])
+            if entries and entries[-1] == url:
+                # Не дублируем подряд идущие одинаковые переходы
+                # (например, /F RELOAD не должен раздувать историю).
+                return
+            entries.append(url)
+            if len(entries) > self.MAX_PER_SESSION:
+                del entries[: len(entries) - self.MAX_PER_SESSION]
+            self._save()
 
     def get_url(self, session, index):
+        self.data = self._load()
         entries = self.data.get(session, [])
         if index < 1 or index > len(entries):
             return None
         return entries[index - 1]
 
     def delete_entry(self, session, index, term):
-        entries = self.data.get(session, [])
-        if index < 1 or index > len(entries):
-            return term.print(f"No history entry #{index} for workspace '{session}'.")
-        url = entries.pop(index - 1)
-        self._save()
+        with self._locked():
+            self.data = self._load()
+            entries = self.data.get(session, [])
+            if index < 1 or index > len(entries):
+                return term.print(f"No history entry #{index} for workspace '{session}'.")
+            url = entries.pop(index - 1)
+            self._save()
         term.print(f"Deleted #{index}: {url}")
 
     def list_history(self, session, term, args=""):
+        self.data = self._load()
         entries = self.data.get(session, [])
         if not entries:
             return term.print(f"No history for workspace '{session}'.")
@@ -147,12 +182,16 @@ class HistoryManager:
             )
 
     def clear(self, session, term):
-        if session in self.data:
-            self.data[session] = []
-            self._save()
+        with self._locked():
+            self.data = self._load()
+            if session in self.data:
+                self.data[session] = []
+                self._save()
         term.print(f"Cleared history for workspace '{session}'.")
 
     def clear_all(self, term):
-        self.data.clear()
-        self._save()
+        with self._locked():
+            self.data = self._load()
+            self.data.clear()
+            self._save()
         term.print("Cleared history for all workspaces.")
