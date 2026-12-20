@@ -21,10 +21,15 @@ import threading
 import logging
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtWebEngineWidgets import QWebEngineView
-from PyQt6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
+from PyQt6.QtWebEngineCore import (
+    QWebEngineProfile,
+    QWebEnginePage,
+    QWebEngineSettings,
+    QWebEngineDownloadRequest,
+)
 from PyQt6.QtGui import QKeySequence, QShortcut
 from fryvo.core.profile import ProfileStore
-from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer
+from PyQt6.QtCore import QUrl, Qt, QObject, pyqtSignal, QTimer, QStandardPaths
 from fryvo.core.ipc import start_ipc_server
 from fryvo.core.paths import (
     browser_profile_dir,
@@ -76,6 +81,77 @@ def _release_private_profile(profile):
     profile.deleteLater()
 
 
+# ---------- скачивания ----------
+
+def _downloads_dir():
+    """Папка для скачанных файлов: XDG Downloads или ~/Downloads."""
+    location = QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.DownloadLocation
+    )
+    if not location:
+        location = os.path.join(os.path.expanduser("~"), "Downloads")
+    os.makedirs(location, exist_ok=True)
+    return location
+
+
+def _unique_download_name(directory, filename):
+    """Не перезаписываем существующие файлы: report.pdf -> report (1).pdf."""
+    filename = os.path.basename(filename or "").strip() or "download"
+    base, ext = os.path.splitext(filename)
+    candidate = os.path.join(directory, filename)
+    n = 1
+    while os.path.exists(candidate):
+        candidate = os.path.join(directory, f"{base} ({n}){ext}")
+        n += 1
+    return candidate
+
+
+def _on_download_state_changed(download, target, state):
+    states = QWebEngineDownloadRequest.DownloadState
+    if state == states.DownloadCompleted:
+        log.info("Download finished: %s", target)
+    elif state == states.DownloadCancelled:
+        log.info("Download cancelled: %s", target)
+    elif state == states.DownloadInterrupted:
+        log.error(
+            "Download interrupted: %s (%s)",
+            target,
+            download.interruptReasonString(),
+        )
+
+
+def _on_download_requested(download):
+    """Автоматически сохраняем скачиваемый файл в папку загрузок.
+
+    Без обработчика downloadRequested файлы молча не скачиваются.
+    """
+    try:
+        directory = _downloads_dir()
+        target = _unique_download_name(directory, download.downloadFileName())
+        download.setDownloadDirectory(directory)
+        download.setDownloadFileName(os.path.basename(target))
+        download.stateChanged.connect(
+            lambda state, d=download, t=target: _on_download_state_changed(d, t, state)
+        )
+        download.accept()
+        log.info(
+            "Download started: %s (%s)",
+            target,
+            download.url().toString(),
+        )
+    except Exception:
+        log.exception("Failed to start download")
+        try:
+            download.cancel()
+        except Exception:
+            pass
+
+
+def _attach_profile_handlers(profile):
+    """Общие обработчики для любого профиля (общего и приватных)."""
+    profile.downloadRequested.connect(_on_download_requested)
+
+
 def get_shared_profile():
     """Один браузерный профиль на все рабочие пространства.
 
@@ -108,6 +184,7 @@ def get_shared_profile():
         profile.setHttpAcceptLanguage(lang_header)
     profile.setCachePath(path)
     profile.setPersistentStoragePath(path)
+    _attach_profile_handlers(profile)
     _shared_profile = profile
     return profile
 
@@ -138,6 +215,7 @@ class SessionWindow(QMainWindow):
             # (логины) тут не используется; язык страниц применяется.
             self.profile = QWebEngineProfile()
             _private_profiles.add(self.profile)
+            _attach_profile_handlers(self.profile)
             lang_header = ProfileStore().accept_language()
             if lang_header:
                 self.profile.setHttpAcceptLanguage(lang_header)
