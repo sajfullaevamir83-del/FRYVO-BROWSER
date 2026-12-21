@@ -73,6 +73,20 @@ def test_handler_exception_returns_error_and_server_survives(server):
     assert ipc.send_ipc({"action": "ping"}) == {"status": "ok"}
 
 
+def test_stuck_client_does_not_block_other_requests(server):
+    stuck = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    stuck.settimeout(2)
+    try:
+        stuck.connect(server)
+        # Клиент подключился, но ничего не прислал и не закрылся.
+        started = time.monotonic()
+        res = ipc.send_ipc({"action": "ping"})
+        assert res == {"status": "ok"}
+        assert time.monotonic() - started < 1.0
+    finally:
+        stuck.close()
+
+
 def test_client_timeout_is_longer_than_bridge_timeout():
     assert ipc.CLIENT_TIMEOUT > 5.0
 

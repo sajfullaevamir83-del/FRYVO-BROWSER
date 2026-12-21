@@ -29,6 +29,9 @@ SOCK_DIR = os.path.dirname(SOCK_PATH)
 # завис, клиент должен получить от моста внятное "Timed out", а не
 # собственный таймаут сокета без подробностей.
 CLIENT_TIMEOUT = 10.0
+# Сколько ждём запрос от одного клиента: зависшее соединение не должно
+# держать остальные команды.
+CONNECTION_TIMEOUT = 5.0
 MAX_MESSAGE = 1024 * 1024  # 1 МиБ - защита от бесконечного чтения
 
 
@@ -106,23 +109,34 @@ def start_ipc_server(handler):
         pass
     server.listen(5)
 
+    def serve_connection(conn):
+        try:
+            # Каждое соединение обслуживается своим потоком и с таймаутом:
+            # один молчащий клиент больше не блокирует все остальные команды.
+            conn.settimeout(CONNECTION_TIMEOUT)
+            request = _recv_json(conn)
+            if request is not None:
+                response = handler(request)
+                conn.sendall(json.dumps(response).encode('utf-8'))
+        except Exception as e:
+            try:
+                conn.sendall(json.dumps({"status": "error", "msg": str(e)}).encode('utf-8'))
+            except Exception:
+                pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
     def listen_loop():
         while True:
-            conn = None
             try:
                 conn, _ = server.accept()
-                request = _recv_json(conn)
-                if request is not None:
-                    response = handler(request)
-                    conn.sendall(json.dumps(response).encode('utf-8'))
-            except Exception as e:
-                if conn:
-                    try:
-                        conn.sendall(json.dumps({"status": "error", "msg": str(e)}).encode('utf-8'))
-                    except Exception:
-                        pass
-            finally:
-                if conn:
-                    conn.close()
+            except OSError:
+                break
+            threading.Thread(
+                target=serve_connection, args=(conn,), daemon=True
+            ).start()
 
     threading.Thread(target=listen_loop, daemon=True).start()
