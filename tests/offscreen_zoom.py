@@ -17,15 +17,24 @@
 
 """Offscreen-проверка масштаба страницы (zoomFactor и IPC zoom).
 
+Проверяет и то, что масштаб/звук воркспейса переживают перезапуск
+демона: значение уходит в workspaces.json и читается обратно.
+
 Запуск:
     QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \
         venv/bin/python tests/offscreen_zoom.py
 """
 import os
 import sys
+import tempfile
 
+_TMP = tempfile.mkdtemp(prefix="fryvo-zoom-")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --no-sandbox")
+# Состояние воркспейсов не должно трогать настоящий ~/.local/state/fryvo.
+os.environ["XDG_CONFIG_HOME"] = os.path.join(_TMP, "config")
+os.environ["XDG_DATA_HOME"] = os.path.join(_TMP, "data")
+os.environ["XDG_STATE_HOME"] = os.path.join(_TMP, "state")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt6.QtGui import QShortcut  # noqa: E402
@@ -89,6 +98,50 @@ def main():
     res = bm.handle_ipc_main_thread({"action": "get_sessions_info"})
     info = {s["name"]: s for s in res["sessions"]}["zoom-check"]
     assert info["zoom"] == 100, info
+
+    # Масштаб и звук пишутся в состояние воркспейса на диске.
+    res = bm.handle_ipc_main_thread(
+        {
+            "action": "zoom",
+            "session": "zoom-check",
+            "mode": "percent",
+            "percent": 150,
+        }
+    )
+    assert res["percent"] == 150, res
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "zoom-check", "mode": "on"}
+    )
+    assert res["muted"] is True, res
+    saved = bm._load_workspace_state()["zoom-check"]
+    assert saved["zoom"] == 150, saved
+    assert saved["muted"] is True, saved
+
+    # Воркспейс, окно которого ещё не открывалось, показывает своё
+    # сохранённое состояние в get_sessions_info (так его видит /fi).
+    bm._write_workspace_state(
+        {
+            "persist-check": {
+                "url": "about:blank",
+                "title": "",
+                "zoom": 175,
+                "muted": True,
+            }
+        }
+    )
+    res = bm.handle_ipc_main_thread({"action": "get_sessions_info"})
+    info = {s["name"]: s for s in res["sessions"]}["persist-check"]
+    assert info["zoom"] == 175, info
+    assert info["muted"] is True, info
+    assert info["url"] == "New Tab", info
+
+    # Новое окно поднимает масштаб и звук с диска, как после перезапуска.
+    win2 = bm.create_window("persist-check")
+    bm.app.processEvents()
+    assert approx(win2.view.zoomFactor(), 1.75), win2.view.zoomFactor()
+    assert win2.page.isAudioMuted() is True
+
+    bm._write_workspace_state({})  # файл состояния теста не оставляем
 
     res = bm.handle_ipc_main_thread(
         {"action": "zoom", "session": "missing", "mode": "in"}

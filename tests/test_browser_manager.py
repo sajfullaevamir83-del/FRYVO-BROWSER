@@ -193,6 +193,9 @@ def test_mute_methods_toggle_existing_page():
             self.muted = bool(muted)
 
     class FakeWin:
+        # private=True: сохранение состояния на диск здесь не тестируется
+        name = "main"
+        private = True
         page = FakePage()
         is_muted = bm.SessionWindow.is_muted
         set_muted = bm.SessionWindow.set_muted
@@ -205,6 +208,54 @@ def test_mute_methods_toggle_existing_page():
     assert win.toggle_mute() is False
     assert win.toggle_mute() is True
     assert win.page.calls == [True, False, True]
+
+
+def test_zoom_and_mute_save_workspace_state(monkeypatch):
+    """Масштаб и звук пространства пишутся в его состояние на диске."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    saved = []
+    monkeypatch.setattr(
+        bm, "_save_window_state", lambda name, win=None: saved.append(name)
+    )
+
+    class FakeView:
+        def setZoomFactor(self, factor):
+            self.factor = factor
+
+    class FakePage:
+        def __init__(self):
+            self.muted = False
+
+        def setAudioMuted(self, muted):
+            self.muted = bool(muted)
+
+        def isAudioMuted(self):
+            return self.muted
+
+    class FakeWin:
+        name = "main"
+        private = False
+        ZOOM_MIN = bm.SessionWindow.ZOOM_MIN
+        ZOOM_MAX = bm.SessionWindow.ZOOM_MAX
+        view = FakeView()
+        page = FakePage()
+        is_muted = bm.SessionWindow.is_muted
+
+    win = FakeWin()
+    assert bm.SessionWindow.set_zoom_factor(win, 1.5) == 1.5
+    assert bm.SessionWindow.set_muted(win, True) is True
+    assert saved == ["main", "main"]
+
+    # Приватное пространство состояние на диск не пишет
+    saved.clear()
+    private = FakeWin()
+    private.name = "incognito"
+    private.private = True
+    bm.SessionWindow.set_zoom_factor(private, 2.0)
+    bm.SessionWindow.set_muted(private, True)
+    assert saved == []
 
 
 def test_ipc_mute_dispatch_validation(monkeypatch):

@@ -637,6 +637,15 @@ def test_help_mentions_bookmark_transfer(parser):
     assert "/f bookmark[k] import[i] <file>" in out
 
 
+def test_help_mentions_zoom_mute_persistence(parser):
+    p, term = parser
+    p.parse("/f help")
+    out = term.output()
+    # масштаб и звук переживают перезапуск - это описано в справке
+    assert "saved to disk and restored on the next" in out
+    assert "mute state of each workspace is saved" in out
+
+
 def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):
     p, term = parser
     p.parse("/f help")

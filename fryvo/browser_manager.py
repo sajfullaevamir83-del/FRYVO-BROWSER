@@ -254,17 +254,32 @@ def _write_workspace_state(state):
 
 
 def _save_window_state(name, win=None):
-    """Запоминает URL и заголовок одного воркспейса на диске."""
+    """Запоминает URL, заголовок, масштаб и звук одного воркспейса на диске."""
+    if win is not None and getattr(win, "_restoring", False):
+        # Окно только что открыто и восстанавливает сохранённое состояние:
+        # перезаписывать файл преждевременно (масштаб ставится до URL).
+        return
     state = _load_workspace_state()
-    url = win.current_url() if win is not None else ""
-    if win is not None and url and url != "about:blank":
-        entry = {"url": url, "title": win.current_title()}
-        if state.get(name) == entry:
+    if win is not None:
+        url = win.current_url()
+        zoom = win.zoom_percent()
+        muted = win.is_muted()
+        # Пустая страница с настройками по умолчанию состояние не хранит;
+        # непустой масштаб или звук сохраняются даже на about:blank.
+        if (url and url != "about:blank") or zoom != 100 or muted:
+            entry = {
+                "url": url,
+                "title": win.current_title(),
+                "zoom": zoom,
+                "muted": muted,
+            }
+            if state.get(name) == entry:
+                return
+            state[name] = entry
+        elif state.pop(name, None) is None:
             return
-        state[name] = entry
-    else:
-        if state.pop(name, None) is None:
-            return
+    elif state.pop(name, None) is None:
+        return
     _write_workspace_state(state)
 
 
@@ -440,6 +455,8 @@ class SessionWindow(QMainWindow):
         self.last_error = ""
         # Последний запрос поиска по странице (для NEXT/PREV)
         self._find_text = ""
+        # Восстановление состояния при открытии окна не пишет его обратно.
+        self._restoring = False
 
         # Полный экран: кнопка на странице (YouTube и др.) и клавиша F11
         self._fs_was_full = False
@@ -632,6 +649,9 @@ class SessionWindow(QMainWindow):
     def set_muted(self, muted):
         """Включить/выключить звук страницы (флаг на существующей странице)."""
         self.page.setAudioMuted(bool(muted))
+        if not self.private:
+            # mute-состояние переживает перезапуск демона
+            _save_window_state(self.name, self)
         return self.is_muted()
 
     def toggle_mute(self):
@@ -647,6 +667,9 @@ class SessionWindow(QMainWindow):
             factor = 1.0
         factor = max(self.ZOOM_MIN, min(self.ZOOM_MAX, factor))
         self.view.setZoomFactor(factor)
+        if not self.private:
+            # масштаб пространства переживает перезапуск демона
+            _save_window_state(self.name, self)
         return factor
 
     def zoom_in(self):
@@ -719,13 +742,33 @@ def create_window(name, private=False, restore=True):
     if name not in windows:
         win = SessionWindow(name, private)
         windows[name] = win
-        if not private and restore:
-            # Возвращаем последнюю страницу воркспейса с прошлого запуска.
+        if not private:
+            # Возвращаем состояние воркспейса с прошлого запуска:
+            # масштаб и звук - всегда, страница - только если окно
+            # открывается не ради прямого перехода (/fg).
             saved = _load_workspace_state().get(name)
-            if saved and saved.get("url") and saved["url"] != "about:blank":
-                win._skip_record = True
-                win.page.setUrl(_url_to_qurl(saved["url"]))
-                log.info("Restored %s -> %s", name, saved["url"])
+            if saved:
+                win._restoring = True
+                try:
+                    zoom = saved.get("zoom")
+                    if (
+                        isinstance(zoom, (int, float))
+                        and not isinstance(zoom, bool)
+                        and zoom > 0
+                    ):
+                        win.set_zoom_factor(float(zoom) / 100.0)
+                    if saved.get("muted") is True:
+                        win.set_muted(True)
+                    if (
+                        restore
+                        and saved.get("url")
+                        and saved["url"] != "about:blank"
+                    ):
+                        win._skip_record = True
+                        win.page.setUrl(_url_to_qurl(saved["url"]))
+                        log.info("Restored %s -> %s", name, saved["url"])
+                finally:
+                    win._restoring = False
     return windows[name]
 
 
@@ -894,13 +937,23 @@ def handle_ipc_main_thread(request):
         for name, saved in _load_workspace_state().items():
             if name in seen or not _NAME_RE.match(name):
                 continue
+            url = saved.get("url")
+            if not isinstance(url, str) or url in ("", "about:blank"):
+                url = "New Tab"
+            zoom = saved.get("zoom", 100)
+            if (
+                not isinstance(zoom, (int, float))
+                or isinstance(zoom, bool)
+                or zoom <= 0
+            ):
+                zoom = 100
             info.append(
                 {
                     "name": name,
-                    "url": saved.get("url", "New Tab"),
+                    "url": url,
                     "title": saved.get("title", ""),
-                    "zoom": 100,
-                    "muted": False,
+                    "zoom": round(zoom),
+                    "muted": saved.get("muted") is True,
                     "error": "",
                 }
             )

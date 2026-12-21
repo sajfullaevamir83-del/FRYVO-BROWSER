@@ -23,9 +23,15 @@
 """
 import os
 import sys
+import tempfile
 
+_TMP = tempfile.mkdtemp(prefix="fryvo-find-")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu --no-sandbox")
+# Не пишем состояние воркспейса в настоящий ~/.local/state/fryvo.
+os.environ["XDG_CONFIG_HOME"] = os.path.join(_TMP, "config")
+os.environ["XDG_DATA_HOME"] = os.path.join(_TMP, "data")
+os.environ["XDG_STATE_HOME"] = os.path.join(_TMP, "state")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt6.QtCore import QEventLoop, QTimer  # noqa: E402

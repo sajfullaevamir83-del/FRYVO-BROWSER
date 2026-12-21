@@ -671,12 +671,16 @@ ZOOM
   /f zoom[z] <percent>       set zoom, e.g. /fz 150 (limits 25-500%)
   How it works: changes the view zoom factor of the active page only;
   hotkeys Ctrl++, Ctrl+-, Ctrl+0 do the same. /fi shows current zoom.
+  The zoom of each workspace is saved to disk and restored on the next
+  launch.
 
 AUDIO
   /f mute[m] [on|off|toggle]  mute, unmute or toggle page audio (default:
                               toggle; Ctrl+M does toggle)
   How it works: sets QtWebEngine's audioMuted flag on the existing page;
   no extra windows or processes are created. /fi shows "Audio: muted".
+  The mute state of each workspace is saved and restored on the next
+  launch.
 
 SEARCH ENGINES
   /f engine[e] list[l]               show engines and the active one
@@ -737,6 +741,8 @@ WORKSPACES
   profile); private workspaces have their own in-memory cookies, keep no
   history and are wiped when FRYVO exits. The active workspace is shown in
   the prompt: fryvo[main]> or fryvo[private:name]>.
+  The last page, zoom and mute of a workspace are restored on the next
+  launch (private workspaces restore nothing).
   /f session ... still works as the old name for /f workspace.
 
 PROFILE
