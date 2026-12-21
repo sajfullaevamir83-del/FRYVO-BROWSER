@@ -15,7 +15,11 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import contextlib
+import re
 from urllib.parse import quote
+
+# Имена движков попадают в команды и конфиг - только безопасный набор.
+_ENGINE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
 class SearchEngineManager:
@@ -50,7 +54,6 @@ class SearchEngineManager:
         self.aliases = dict(self.ALIASES)
         self.current = "google"
         self._load_from_config()
-        self._save()
 
     def _load_from_config(self):
         self.engines = dict(self.PRESETS)
@@ -61,20 +64,43 @@ class SearchEngineManager:
         eng_cfg = self.config.data.get("engines", {})
         if not isinstance(eng_cfg, dict):
             eng_cfg = {}
+        # Удалённые пресеты: без этого список снова подставлял их с диска.
+        deleted = eng_cfg.get("deleted", [])
+        if isinstance(deleted, list):
+            for name in deleted:
+                if isinstance(name, str) and name in self.PRESETS:
+                    self.engines.pop(name, None)
+        # custom может и переопределять пресет (своя ссылка у google и т.п.).
         custom = eng_cfg.get("custom", {})
         if isinstance(custom, dict):
             for name, url in custom.items():
                 if isinstance(name, str) and isinstance(url, str):
                     self.engines[name] = url
+        if not self.engines:
+            # Битый конфиг не должен оставить браузер без движка поиска.
+            self.engines = dict(self.PRESETS)
         saved_current = eng_cfg.get("current")
         if saved_current in self.engines:
             self.current = saved_current
+        elif "google" in self.engines:
+            self.current = "google"
+        else:
+            self.current = next(iter(self.engines))
 
     def _write_to_config(self):
         if self.config is None:
             return
-        custom = {name: url for name, url in self.engines.items() if name not in self.PRESETS}
-        self.config.data["engines"] = {"current": self.current, "custom": custom}
+        custom = {
+            name: url
+            for name, url in self.engines.items()
+            if name not in self.PRESETS or self.PRESETS[name] != url
+        }
+        deleted = [name for name in self.PRESETS if name not in self.engines]
+        self.config.data["engines"] = {
+            "current": self.current,
+            "custom": custom,
+            "deleted": deleted,
+        }
 
     @contextlib.contextmanager
     def _transaction(self):
@@ -91,12 +117,6 @@ class SearchEngineManager:
             return
         self.config.reload()
         self._load_from_config()
-
-    def _save(self):
-        if self.config is None:
-            return
-        self._write_to_config()
-        self.config.save()
 
     def _resolve(self, name):
         name = name.lower()
@@ -123,6 +143,14 @@ class SearchEngineManager:
                 "Example: /F ENGINE ADD startpage https://www.startpage.com/sp/search?query={q}"
             )
         name, url = parts[0].lower(), parts[1].strip()
+        if not _ENGINE_NAME_RE.match(name):
+            return term.print(
+                "Error: engine name may only contain a-z, digits, '-' and '_'."
+            )
+        if name in self.aliases:
+            return term.print(
+                f"Error: '{name}' is a reserved alias for '{self.aliases[name]}'."
+            )
         if "{q}" not in url:
             return term.print("Error: URL template must contain a {q} placeholder for the query.")
         with self._transaction():
@@ -151,4 +179,4 @@ class SearchEngineManager:
     def build_url(self, query):
         self._reload()
         template = self.engines[self.current]
-        return template.replace("{q}", quote(query))
+        return template.replace("{q}", quote(query, safe=""))
