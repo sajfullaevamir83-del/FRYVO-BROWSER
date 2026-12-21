@@ -226,9 +226,11 @@ def test_help_mentions_stop_and_hard_reload(parser):
     p, term = parser
     p.parse("/f help")
     out = term.output()
-    assert "/F STOP[T]" in out
-    assert "/F RELOAD HARD" in out
+    assert "/f stop[t]" in out
+    assert "/f reload hard" in out
+    assert "/f hardreload[u]" in out
     assert "Ctrl+Shift+R" in out
+    assert "How it works:" in out
 
 
 def test_mute_commands(parser, monkeypatch):
@@ -306,8 +308,9 @@ def test_help_mentions_mute(parser):
     p, term = parser
     p.parse("/f help")
     out = term.output()
-    assert "/F MUTE[M] [ON|OFF|TOGGLE]" in out
+    assert "/f mute[m] [on|off|toggle]" in out
     assert "Ctrl+M" in out
+    assert "audioMuted" in out
 
 
 def test_short_commands_find_zoom_hardreload(parser, monkeypatch):
@@ -547,19 +550,56 @@ def test_bookmark_add_invalid_url_via_parser(parser):
     assert "Error: not a valid URL." in term.output()
 
 
-def test_help_mentions_tab_find_and_zoom(parser):
+def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):
     p, term = parser
     p.parse("/f help")
     out = term.output()
     assert "Tab" in out
-    assert "/F FIND <text>" in out
-    assert "/F FIND NEXT" in out
-    assert "/F FIND PREV" in out
-    assert "/F FIND CLEAR" in out
-    assert "/F ZOOM IN|OUT|RESET|<N>" in out
-    assert "zoom" in out
-    assert "/F BOOKMARK[K] ADD[A] <url> [title]" in out
-    assert "/F BOOKMARK[K] GO[G] <number>" in out
+    # Заголовки разделов — капсом, команды — строчными.
+    for heading in (
+        "FRYVO COMMANDS",
+        "COMMAND SYNTAX",
+        "NAVIGATION",
+        "SEARCH MODE",
+        "FIND ON PAGE",
+        "ZOOM",
+        "AUDIO",
+        "SEARCH ENGINES",
+        "HISTORY",
+        "BOOKMARKS",
+        "WORKSPACES",
+        "PROFILE",
+        "SYSTEM",
+    ):
+        assert f"\n{heading}\n" in f"\n{out}\n", heading
+    assert "/F " not in out
+    assert "/f find[n] <text>" in out
+    assert "/f find[n] next" in out
+    assert "/f find[n] prev" in out
+    assert "/f find[n] clear" in out
+    assert "/f zoom[z] in" in out
+    assert "/f zoom[z] out" in out
+    assert "/f zoom[z] reset" in out
+    assert "/f zoom[z] <percent>" in out
+    assert "/f bookmark[k] add[a] <url> [title]" in out
+    assert "/f bookmark[k] go[g] <number>" in out
+    assert "/f workspace[w] create[c] <name> [private]" in out
+    assert "How it works:" in out
+    # У каждой команды и раздела описан принцип работы.
+    assert out.count("How it works:") >= 10
+
+
+def test_help_highlights_lowercase_commands(monkeypatch):
+    from fryvo.core import colors
+
+    monkeypatch.setattr(colors, "ENABLED", True)
+    text = "SYSTEM\n  /f go[g] <url>  open a page\n  /fryvo help\n"
+    out = colors.highlight_help(text)
+    assert colors.paint("SYSTEM", "yellow") in out
+    assert colors.paint("/f", "green") in out
+    assert colors.paint("[g]", "green") in out
+    assert colors.paint("<url>", "cyan") in out
+    assert colors.paint("/fryvo", "green") in out
 
 
 def test_completion_context(parser):

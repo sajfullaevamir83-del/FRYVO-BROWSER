@@ -102,11 +102,11 @@ def decorate(text):
 # ---------- справка ----------
 _HELP_TOKEN = re.compile(
     r"""
-    (?P<cmd>/F(?:RYVO)?[A-Za-z0-9]*)   # /F, /FRYVO, /FBB, /F3B
-  | (?P<key>\[[A-Z]\])                 # [B] - короткая буква
-  | (?P<arg><[^>\n]+>)                 # <url>
-  | (?P<opt>\[[^\]\n]*\])              # [ALL], [name] - необязательное
-  | (?P<word>\b[A-Z]{2,}\b)            # GO, SEARCH - названия команд
+    (?P<cmd>(?i:/(?:fryvo|f)[a-z0-9]*))  # /f, /fryvo, /fb, /f3b
+  | (?P<key>\[[A-Za-z]\])                # [g] - короткая буква
+  | (?P<arg><[^>\n]+>)                   # <url>
+  | (?P<opt>\[[^\]\n]*\])               # [all], [name] - необязательное
+  | (?P<word>\b[A-Z]{2,}\b)             # названия команд капсом
     """,
     re.X,
 )

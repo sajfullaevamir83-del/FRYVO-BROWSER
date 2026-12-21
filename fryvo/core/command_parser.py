@@ -580,91 +580,130 @@ class CommandParser:
         out = getattr(self.term, "print_raw", self.term.print)
         out(colors.highlight_help("""FRYVO COMMANDS
 
-How to type a command
-  Start with /F (or /FRYVO). The space after it is optional.
-  Every word has a one-letter short form shown in [brackets].
-  Short letters can be chained, and a number repeats a command (vim style):
+COMMAND SYNTAX
+  Every command starts with /f (or /fryvo); the space after /f is optional.
+  Short forms are the lowercase letters in [brackets], e.g. go[g] -> /fg.
+  Commands are case-insensitive; short letters can be chained and a number
+  repeats a no-argument command (vim style):
+    /fb             go back
+    /fbb            go back twice
+    /f3b            go back 3 times
+    /fbr            go back, then reload
+    /fg site.com    open site.com
+    /fes ddg        switch the search engine to duckduckgo
+    /fz in          zoom the page in
+    /fu             reload bypassing the cache
+    /fx             close FRYVO
+  A command with an argument (<...>) must be the last one in a chain.
+  A bare address like example.com opens directly (http:// is added).
+  Plain text is not searched automatically: use /fs <query>.
+  Press Tab to complete commands, chains, full words, workspace names,
+  engines/aliases, history URLs and bookmark numbers.
 
-    /FB            back                  /FBB        back twice
-    /F3B           back 3 times          /FBR        back, then reload
-    /FG site.com   open site.com         /FES ddg    use the ddg engine
-    /FX            exit
+NAVIGATION
+  /f go[g] <url>             open a URL in the active workspace
+  /f open[o] <url>           same as go
+  /f search[s] <query>       search the query with the current engine
+  /f search[s]               turn search mode on (see SEARCH MODE)
+  /f back[b]                 go back in the page history
+  /f forward[f]              go forward in the page history
+  /f reload[r]               reload the current page
+  /f reload hard             reload the page bypassing the http cache
+  /f hardreload[u]           short form of /f reload hard; also Ctrl+Shift+R
+  /f stop[t]                 stop loading the current page
+  How it works: the QtWebEngine daemon opens pages in the active workspace.
+  Only successful loads are written to history; Back/Forward do not create
+  duplicates. A hidden workspace page is discarded from RAM and restored
+  when shown again.
 
-  A command that takes an argument (<...>) must be the last one in a chain.
-  Typing a bare address like example.com (no spaces) opens it directly.
-  Plain text is not searched automatically: use /FS <query> or /F SEARCH <query>.
-  Press Tab to complete commands (/fg, /fes, ...), full words, workspace
-  names, engines/aliases and URLs from the current workspace history.
+SEARCH MODE
+  /f search[s] without a query switches the prompt to
+  search[workspace|engine]>. Anything typed without /f becomes a search
+  query for the active engine. Normal commands still work inside it
+  (/fb, /fes ddg, ...); /fg opens a URL. A bare /f or /f search turns
+  search mode off.
 
-Navigation
-  /F GO[G] <url>            open a page (OPEN[O] works too)
-  /F SEARCH[S] <query>      search with the current engine
-  /F SEARCH[S]              turn search mode on (see below)
-  /F BACK[B]                go back
-  /F FORWARD[F]             go forward
-  /F RELOAD[R]              reload the page
-  /F RELOAD HARD            reload bypassing the cache (also Ctrl+Shift+R)
-  /F STOP[T]                stop loading the current page
+FIND ON PAGE
+  /f find[n] <text>          highlight and jump to the first match; prints
+                             "Match N of M" or "Not found"
+  /f find[n] next            jump to the next match
+  /f find[n] prev            jump to the previous match
+  /f find[n] clear           remove highlighting and forget the query
+  How it works: the query is sent to the current page via QtWebEngine's
+  findText; next/prev repeat the last query, clear resets it.
 
-Search mode
-  /FS without a query turns search mode on. The prompt changes to
-  search[workspace|engine]> and anything you type without /F is searched.
-  Commands still work inside it (/FB, /FES ddg, ...); use /FG to open a URL.
-  A bare /F leaves search mode.
+ZOOM
+  /f zoom[z] in              zoom in one step (x1.1)
+  /f zoom[z] out             zoom out one step (/1.1)
+  /f zoom[z] reset           reset zoom to 100%
+  /f zoom[z] <percent>       set zoom, e.g. /fz 150 (limits 25-500%)
+  How it works: changes the view zoom factor of the active page only;
+  hotkeys Ctrl++, Ctrl+-, Ctrl+0 do the same. /fi shows current zoom.
 
-Find on page
-  /F FIND <text>            find text on the page (shows "Match N of M")
-  /F FIND NEXT              next match
-  /F FIND PREV              previous match
-  /F FIND CLEAR             clear search highlighting
+AUDIO
+  /f mute[m] [on|off|toggle]  mute, unmute or toggle page audio (default:
+                              toggle; Ctrl+M does toggle)
+  How it works: sets QtWebEngine's audioMuted flag on the existing page;
+  no extra windows or processes are created. /fi shows "Audio: muted".
 
-Zoom
-  /F ZOOM IN|OUT|RESET|<N>  zoom page: step x1.1, reset, or set percent
-                            (limits 25-500%); also Ctrl++, Ctrl+-, Ctrl+0
+SEARCH ENGINES
+  /f engine[e] list[l]               show engines and the active one
+  /f engine[e] set[s] <name>         choose default engine, e.g. /fes ddg
+  /f engine[e] add[a] <name> <url>   add/override engine; url needs {q}
+  /f engine[e] del[d] <name>         remove an engine (presets too)
+  How it works: short aliases ddg, g, b, y resolve to engine names; /f
+  search builds the search URL from the active template. Custom engines
+  and the active choice are saved in config.json.
 
-Audio
-  /F MUTE[M] [ON|OFF|TOGGLE]  mute/unmute page audio (default: toggle; Ctrl+M)
+HISTORY
+  One list per workspace, saved to disk (private workspaces keep none).
+  /f history[y] list[l] [all]        show recent entries; all = every
+                                     workspace without a limit
+  /f history[y] go[g] <number>       open an entry by number (no duplicate)
+  /f history[y] del[d] <n> [name]    delete one entry
+  /f history[y] clear[c] [name|all]  clear one workspace or all history
+  How it works: the daemon records every successful load, including clicks
+  on links inside the page; failed loads and Back/Forward are not recorded.
 
-Search engines
-  /F ENGINE[E] LIST[L]              show engines
-  /F ENGINE[E] SET[S] <name>        choose the default engine, e.g. /FES ddg
-  /F ENGINE[E] ADD[A] <name> <url>  add or override an engine; url must contain {q}
-  /F ENGINE[E] DEL[D] <name>        remove an engine (including a preset)
+BOOKMARKS
+  Shared numbered list in bookmarks.json, independent of workspaces.
+  /f bookmark[k] add[a] <url> [title]  save a URL; duplicate updates title
+  /f bookmark[k] list[l]               show the numbered list
+  /f bookmark[k] go[g] <number>        open a bookmark by number
+  /f bookmark[k] del[d] <number>       delete one bookmark
+  /f bookmark[k] clear[c]              delete all bookmarks
+  How it works: bookmarks are stored and read only by the CLI (JSON on
+  disk), so the browser daemon spends no RAM on them; go uses normal
+  navigation and records the visit in the workspace history.
 
-History (kept per workspace, saved to disk)
-  /F HISTORY[Y] LIST[L] [ALL]       current workspace history (ALL: every workspace, no limit)
-  /F HISTORY[Y] GO[G] <number>      open an entry from the list
-  /F HISTORY[Y] DEL[D] <n> [name]   delete one entry (number from the list)\n  /F HISTORY[Y] CLEAR[C] [name|ALL] clear history of a workspace (default: current) or ALL
-
-Bookmarks (numbered list saved on disk, shared by all workspaces)
-  /F BOOKMARK[K] ADD[A] <url> [title]  save a page, e.g. /FKA example.com Example
-  /F BOOKMARK[K] LIST[L]               show bookmarks
-  /F BOOKMARK[K] GO[G] <number>        open a bookmark by number
-  /F BOOKMARK[K] DEL[D] <number>       delete one bookmark
-  /F BOOKMARK[K] CLEAR[C]              delete all bookmarks
-  Bookmarks live only in the CLI (JSON on disk), so they use no browser RAM.
-
-Workspaces (a named browser window with its own page and history)
-  /F WORKSPACE[W] CREATE[C] <name>  create a workspace, e.g. /FWC study
-  /F WORKSPACE[W] PRIVATE[P] [name] create a private workspace, e.g. /FWP
-  /F WORKSPACE[W] LIST[L]           list workspaces
-  /F WORKSPACE[W] USE[U] <name>     switch to a workspace
-  /F WORKSPACE[W] CLOSE[D] <name>   close a workspace (the current one too)
+WORKSPACES
+  A named browser window with its own page and history.
+  /f workspace[w] create[c] <name> [private]  create, e.g. /fwc study
+  /f workspace[w] private[p] [name]           create private, e.g. /fwp
+  /f workspace[w] list[l]                     list workspaces
+  /f workspace[w] use[u] <name>               switch/focus workspace
+  /f workspace[w] close[d] <name>             close (the current one too)
   Names: Latin letters, digits, - and _ (study, work-2).
-  The active workspace is shown in the prompt: fryvo[main]>
-  Private workspace: its own cookies and logins (not the profile's), no
-  history, nothing saved, wiped when FRYVO exits. Prompt: fryvo[private:name]>
-  /F SESSION ... still works as the old name for /F WORKSPACE.
+  How it works: all normal workspaces share cookies and logins (one
+  profile); private workspaces have their own in-memory cookies, keep no
+  history and are wiped when FRYVO exits. The active workspace is shown in
+  the prompt: fryvo[main]> or fryvo[private:name]>.
+  /f session ... still works as the old name for /f workspace.
 
-Profile
-  /F PROFILE[P]                     show your profile: name, language, search engine
-  /F PROFILE[P] SET NAME <name>     change the name
-  /F PROFILE[P] SET LANG <code>     page language: ru, en, ky, ru-RU (AUTO = system default)
-                                    applied immediately; open pages are reloaded
-  /F PROFILE[P] LOGOUT              sign out of all sites (clears cookies and cache)
+PROFILE
+  /f profile[p]                      show name, language and engine
+  /f profile[p] set name <name>      change the profile name
+  /f profile[p] set lang <code>      page language: ru, en, ky, ru-RU;
+                                     auto = system default
+  /f profile[p] logout               sign out of all sites
+  How it works: setting lang updates Accept-Language on every profile and
+  reloads open http/https pages immediately, without restarting. logout
+  clears cookies, http cache and visited links of the shared profile.
 
-System
-  /F STATUS[I]     current workspace, URL, engine and zoom
-  /F HELP[H]       this help
-  /F VERSION[V]    version
-  /F EXIT[X]       close FRYVO"""))
+SYSTEM
+  /f status[i]     workspace, title, URL, engine, zoom, audio and load error
+  /f help[h]       this help
+  /f version[v]    show FRYVO version
+  /f exit[x]       close all windows and stop the daemon
+  How it works: Ctrl+C in the terminal closes only the CLI; the daemon and
+  open pages keep running. /f exit stops the daemon and closes everything."""))
