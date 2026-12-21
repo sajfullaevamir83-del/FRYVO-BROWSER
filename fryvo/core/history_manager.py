@@ -108,9 +108,11 @@ class HistoryManager:
             return
         self.data = legacy
         if self._write():
-            # Из конфига убираем только после успешной записи нового файла
-            del self.config.data["history"]
-            self.config.save()
+            # Из конфига убираем только после успешной записи нового файла.
+            # transaction() перечитывает config.json под flock, чтобы не
+            # затереть изменения другого терминала устаревшей копией.
+            with self.config.transaction():
+                self.config.data.pop("history", None)
 
     def _write(self):
         try:

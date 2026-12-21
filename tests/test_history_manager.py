@@ -228,3 +228,23 @@ def test_migrates_legacy_history_from_config(tmp_path):
     config.data["history"] = {"main": ["https://stale.example"]}
     again = HistoryManager(config=config, path=tmp_path / "history.json")
     assert again.data == {"main": ["https://old.example"]}
+
+
+def test_migration_does_not_clobber_config_changes_from_another_terminal(tmp_path):
+    path = tmp_path / "config.json"
+    config = ConfigStore(str(path))
+    config.data["history"] = {"main": ["https://old.example"]}
+    config.save()
+
+    # Другой терминал успевает записать свой ключ после того, как первый
+    # прочитал config.json, но до миграции истории.
+    other = ConfigStore(str(path))
+    other.data["sessions"] = ["main", "work"]
+    other.save()
+
+    history = HistoryManager(config=config, path=tmp_path / "history.json")
+    assert history.data == {"main": ["https://old.example"]}
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "history" not in saved
+    assert saved["sessions"] == ["main", "work"]
