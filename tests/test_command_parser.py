@@ -184,6 +184,53 @@ def test_parse_dispatches_vim_chain(parser, monkeypatch):
     assert [c["action"] for c in calls] == ["reload", "reload"]
 
 
+def test_stop_and_hard_reload_commands(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.parse("/ft")
+    assert calls[-1] == {"action": "stop", "session": "main"}
+    assert "Stopped loading." in term.output()
+
+    p.parse("/f reload hard")
+    assert calls[-1] == {"action": "hard_reload", "session": "main"}
+    assert "Reloaded page (cache bypassed)." in term.output()
+
+    p.parse("/F HARDReload")
+    assert calls[-1]["action"] == "hard_reload"
+
+    p.parse("/fr")
+    assert calls[-1] == {"action": "reload", "session": "main"}
+    assert "Reloaded page." in term.output()
+
+    before = len(calls)
+    p.parse("/f reload nonsense")
+    assert len(calls) == before
+    assert "Usage: /F RELOAD [HARD]" in term.output()
+
+    monkeypatch.setattr(
+        cp_module,
+        "send_ipc",
+        lambda req, timeout=2.0: {"status": "error", "msg": "boom"},
+    )
+    p.parse("/f stop")
+    assert "Browser Error: boom" in term.output()
+
+
+def test_help_mentions_stop_and_hard_reload(parser):
+    p, term = parser
+    p.parse("/f help")
+    out = term.output()
+    assert "/F STOP[T]" in out
+    assert "/F RELOAD HARD" in out
+    assert "Ctrl+Shift+R" in out
+
+
 def test_cmd_find_search_and_report(parser, monkeypatch):
     p, term = parser
     calls = []

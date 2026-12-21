@@ -90,6 +90,16 @@ def test_bookmark_short_and_full_forms():
     assert parse("/f k list") == [["bookmark", "list"]]
 
 
+def test_stop_and_hard_reload():
+    assert parse("/ft") == [["stop"]]
+    assert parse("/f stop") == [["stop"]]
+    assert parse("/F STOP") == [["STOP"]]
+    assert parse("/f reload hard") == [["reload", "hard"]]
+    assert parse("/F RELOAD HARD") == [["RELOAD", "HARD"]]
+    assert parse("/f hardreload") == [["hardreload"]]
+    assert parse("/frt") == [["reload"], ["stop"]]
+
+
 def test_find_full_word():
     assert parse("/F FIND hello world") == [["FIND", "hello", "world"]]
     assert parse("/f find next") == [["find", "next"]]

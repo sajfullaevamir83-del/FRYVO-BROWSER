@@ -41,7 +41,7 @@ _FULL_GROUPS = {
     "session": "workspace",
 }
 _FULL_KINDS = {name: kind for name, kind in COMMANDS.values()}
-_FULL_KINDS.update({"find": "arg", "zoom": "opt"})
+_FULL_KINDS.update({"find": "arg", "zoom": "opt", "reload": "opt"})
 
 _GROUP_BY_NAME = {
     group_name: subs for group_name, subs in GROUPS.values()
@@ -267,6 +267,9 @@ def _complete_argument(name, sub, token, ctx):
             for alias in aliases:
                 candidates.append((alias, "alias"))
         return _filter_candidates(candidates, token)
+
+    if name == "reload" and sub is None:
+        return _filter_candidates([("hard", "bypass cache")], token)
 
     if name in ("go", "open") and sub is None:
         history = _ctx_get(ctx, "history", []) or []

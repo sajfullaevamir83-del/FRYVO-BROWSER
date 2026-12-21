@@ -129,6 +129,19 @@ def test_command_prefix_filters_and_is_case_insensitive():
     assert texts(complete("/F", 2, CTX))[0] == "/fg"
 
 
+def test_stop_and_reload_hard_completion():
+    assert "/ft" in texts(complete("/f", 2, CTX))
+    assert meta_of(complete("/ft", 3, CTX), "/ft") == "stop"
+    assert "/fstop" in texts(complete("/f", 2, CTX))
+    assert "/fhardreload" in texts(complete("/f", 2, CTX))
+    hard = complete("/f reload ", 11, CTX)
+    assert texts(hard) == ["hard"]
+    assert meta_of(hard, "hard") == "bypass cache"
+    assert texts(complete("/f reload h", 12, CTX)) == ["hard"]
+    assert texts(complete("/F RELOAD ", 11, CTX)) == ["hard"]
+    assert texts(complete("/f reload x", 12, CTX)) == []
+
+
 def test_full_words_after_space():
     result = complete("/f ", 3, CTX)
     items = texts(result)

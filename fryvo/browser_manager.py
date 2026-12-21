@@ -431,6 +431,8 @@ class SessionWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+="), self).activated.connect(self.zoom_in)
         QShortcut(QKeySequence("Ctrl+-"), self).activated.connect(self.zoom_out)
         QShortcut(QKeySequence("Ctrl+0"), self).activated.connect(self.zoom_reset)
+        # Жёсткая перезагрузка мимо кеша: Ctrl+Shift+R
+        QShortcut(QKeySequence("Ctrl+Shift+R"), self).activated.connect(self.hard_reload)
 
         if private:
             self.page.destroyed.connect(
@@ -580,6 +582,23 @@ class SessionWindow(QMainWindow):
     def reload(self):
         self.page.triggerAction(QWebEnginePage.WebAction.Reload)
 
+    def hard_reload(self):
+        """Перезагрузить страницу мимо кеша (ReloadAndBypassCache).
+
+        Дополнительных объектов/процессов не создаёт: используется
+        штатное действие уже существующей QWebEnginePage.
+        """
+        self._find_text = ""
+        self.page.triggerAction(QWebEnginePage.WebAction.ReloadAndBypassCache)
+
+    def stop(self):
+        """Остановить загрузку текущей страницы (WebAction.Stop).
+
+        Тоже без новых объектов: просто сигнал существующей странице
+        прекратить сетевую загрузку и освободить её буферы.
+        """
+        self.page.triggerAction(QWebEnginePage.WebAction.Stop)
+
     def zoom_percent(self):
         return round(self.view.zoomFactor() * 100)
 
@@ -716,6 +735,14 @@ def handle_ipc_main_thread(request):
     elif action == "reload":
         if session in windows:
             windows[session].reload()
+        return {"status": "ok"}
+    elif action == "hard_reload":
+        if session in windows:
+            windows[session].hard_reload()
+        return {"status": "ok"}
+    elif action == "stop":
+        if session in windows:
+            windows[session].stop()
         return {"status": "ok"}
     elif action == "find":
         if session not in windows:

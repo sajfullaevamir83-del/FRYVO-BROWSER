@@ -209,8 +209,14 @@ class CommandParser:
             self.cmd_go(sub_args)
         elif cmd_full == "SEARCH":
             self.cmd_search(sub_args)
-        elif cmd_full in ["BACK", "FORWARD", "RELOAD"]:
+        elif cmd_full in ["BACK", "FORWARD"]:
             self.send_nav(cmd_full.lower())
+        elif cmd_full == "RELOAD":
+            self.cmd_reload(sub_args)
+        elif cmd_full == "STOP":
+            self.send_nav("stop")
+        elif cmd_full == "HARDRELOAD":
+            self.send_nav("hard_reload")
         elif cmd_full == "FIND":
             self.cmd_find(sub_args)
         elif cmd_full == "ZOOM":
@@ -441,6 +447,15 @@ class CommandParser:
             percent = round(float(res.get("factor", 1.0)) * 100)
         self.term.print(f"Zoom: {percent}%")
 
+    def cmd_reload(self, args=""):
+        arg = (args or "").strip().lower()
+        if not arg:
+            self.send_nav("reload")
+        elif arg in ("hard", "bypass", "nocache", "no-cache"):
+            self.send_nav("hard_reload")
+        else:
+            self.term.print("Usage: /F RELOAD [HARD]")
+
     def send_nav(self, action):
         res = send_ipc({"action": action, "session": self.sm.active_session})
         if res.get("status") == "ok":
@@ -450,6 +465,12 @@ class CommandParser:
                 self.term.print("Navigated forward.")
             elif action == "reload":
                 self.term.print("Reloaded page.")
+            elif action == "hard_reload":
+                self.term.print("Reloaded page (cache bypassed).")
+            elif action == "stop":
+                self.term.print("Stopped loading.")
+        else:
+            self.term.print(f"Browser Error: {res.get('msg')}")
 
     def cmd_profile(self, args):
         parts = args.split(None, 2)
@@ -555,6 +576,8 @@ Navigation
   /F BACK[B]                go back
   /F FORWARD[F]             go forward
   /F RELOAD[R]              reload the page
+  /F RELOAD HARD            reload bypassing the cache (also Ctrl+Shift+R)
+  /F STOP[T]                stop loading the current page
 
 Search mode
   /FS without a query turns search mode on. The prompt changes to

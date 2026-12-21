@@ -117,6 +117,65 @@ def test_load_failure_sets_last_error_and_success_clears(monkeypatch):
     assert recorded == ["https://bad.example"]
 
 
+def test_stop_and_hard_reload_trigger_web_actions():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    calls = []
+
+    class FakePage:
+        def triggerAction(self, action):
+            calls.append(action)
+
+    class FakeWin:
+        page = FakePage()
+        _find_text = "old search"
+
+    win = FakeWin()
+    bm.SessionWindow.stop(win)
+    bm.SessionWindow.hard_reload(win)
+    actions = bm.QWebEnginePage.WebAction
+    assert calls == [actions.Stop, actions.ReloadAndBypassCache]
+    assert win._find_text == ""
+
+
+def test_ipc_stop_and_hard_reload_dispatch(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        stopped = False
+        reloaded = False
+
+        def stop(self):
+            self.stopped = True
+
+        def hard_reload(self):
+            self.reloaded = True
+
+    win = FakeWin()
+    monkeypatch.setattr(bm, "windows", {"main": win})
+    assert bm.handle_ipc_main_thread({"action": "stop", "session": "main"}) == {
+        "status": "ok"
+    }
+    assert bm.handle_ipc_main_thread(
+        {"action": "hard_reload", "session": "main"}
+    ) == {"status": "ok"}
+    assert win.stopped is True
+    assert win.reloaded is True
+
+    # Нет окна (пространство ещё не открывалось) - не ошибка, как back/reload.
+    assert bm.handle_ipc_main_thread({"action": "stop", "session": "other"}) == {
+        "status": "ok"
+    }
+    assert bm.handle_ipc_main_thread(
+        {"action": "hard_reload", "session": "other"}
+    ) == {"status": "ok"}
+    assert bm.handle_ipc_main_thread({"action": "stop", "session": "../bad"})[
+        "status"
+    ] == "error"
+
+
 def test_load_finished_skips_record_during_traversal(monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from fryvo import browser_manager as bm
