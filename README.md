@@ -176,15 +176,25 @@ Tab дополняет команды и их аргументы (простра
 ./venv/bin/python -m pytest
 ```
 
-Qt-логика (поиск по странице и масштаб) дополнительно проверяется
-offscreen-скриптами без реального дисплея:
+Qt-логика (поиск по странице, масштаб, закладки, звук, STOP, жёсткая
+перезагрузка и расход ОЗУ) дополнительно проверяется offscreen-скриптами
+без реального дисплея:
 
 ```bash
 QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \
   ./venv/bin/python tests/offscreen_find.py
 QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \
   ./venv/bin/python tests/offscreen_zoom.py
+QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \
+  ./venv/bin/python tests/offscreen_features.py
 ```
+
+`offscreen_features.py` поднимает локальный HTTP-сервер и проверяет всю
+цепочку CLI → IPC → окно: закладки (`/fka`, `/fkl`, `/fkg`, `/fkd`, `/fkc`),
+звук (`/fm on|off|toggle`, `/fi`), `/ft` на реальной медленной загрузке,
+`/f reload hard` (сервер получает запрос с `no-cache` и новую версию
+страницы) и что число окон/процессов `QtWebEngineProcess` не растёт, а RSS
+демона остаётся в пределах нескольких МиБ.
 
 Заголовки лицензии GPL v3 расставляются скриптом `add_license_header.py`.
 
