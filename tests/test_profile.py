@@ -15,6 +15,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import json
+import stat
 
 import pytest
 
@@ -100,6 +101,13 @@ def test_profile_store_corrupted_file(tmp_path):
     path.write_text("not json", encoding="utf-8")
     store = ProfileStore(path)
     assert store.lang is None
+
+
+def test_profile_file_is_private(tmp_path):
+    path = tmp_path / "profile.json"
+    store = ProfileStore(path)
+    store.set_name("Fred")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_profile_card_contains_fields(tmp_path):

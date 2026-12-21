@@ -103,15 +103,21 @@ class HistoryManager:
         """Старая версия хранила историю в config.json: переносим один раз."""
         if self.config is None:
             return
-        legacy = self._clean(self.config.data.get("history"))
-        if not legacy:
-            return
-        self.data = legacy
-        if self._write():
-            # Из конфига убираем только после успешной записи нового файла.
-            # transaction() перечитывает config.json под flock, чтобы не
-            # затереть изменения другого терминала устаревшей копией.
+        with self._locked():
+            if self.path.exists():
+                # Пока ждали блокировку, другой процесс уже создал файл.
+                self.data = self._load()
+                return
+            # Читаем и чистим config под его транзакцией, чтобы не затереть
+            # изменения (sessions и т.п.) другого терминала устаревшей копией.
             with self.config.transaction():
+                legacy = self._clean(self.config.data.get("history"))
+                if not legacy:
+                    return
+                self.data = legacy
+                # Из конфига убираем только после успешной записи нового файла.
+                if not self._write():
+                    return
                 self.config.data.pop("history", None)
 
     def _write(self):
