@@ -42,6 +42,7 @@ class CommandParser:
         "Y": "HISTORY",
         "I": "STATUS",  # I = info
         "H": "HELP",
+        "M": "MUTE",
         "V": "VERSION",
         "X": "EXIT",
     }
@@ -219,6 +220,8 @@ class CommandParser:
             self.send_nav("hard_reload")
         elif cmd_full == "FIND":
             self.cmd_find(sub_args)
+        elif cmd_full == "MUTE":
+            self.cmd_mute(sub_args)
         elif cmd_full == "ZOOM":
             self.cmd_zoom(sub_args)
         elif cmd_full == "SESSION_CREATE":
@@ -413,6 +416,26 @@ class CommandParser:
         else:
             self.term.print("Not found")
 
+    def cmd_mute(self, args):
+        arg = (args or "").strip().lower()
+        if arg in ("", "toggle"):
+            mode = "toggle"
+        elif arg in ("on", "true", "mute", "1"):
+            mode = "on"
+        elif arg in ("off", "false", "unmute", "0"):
+            mode = "off"
+        else:
+            return self.term.print("Usage: /F MUTE [ON|OFF|TOGGLE]")
+        res = send_ipc(
+            {"action": "mute", "session": self.sm.active_session, "mode": mode}
+        )
+        if res.get("status") != "ok":
+            return self.term.print(f"Browser Error: {res.get('msg')}")
+        if res.get("muted"):
+            self.term.print("Audio muted.")
+        else:
+            self.term.print("Audio unmuted.")
+
     def cmd_zoom(self, args):
         arg = (args or "").strip()
         upper = arg.upper()
@@ -522,6 +545,7 @@ class CommandParser:
         title = ""
         zoom = 100
         error = ""
+        muted = False
 
         res = send_ipc({"action": "get_sessions_info"})
         if res.get("status") == "ok":
@@ -531,6 +555,7 @@ class CommandParser:
                     title = s.get("title", "")
                     zoom = s.get("zoom", 100)
                     error = s.get("error", "")
+                    muted = bool(s.get("muted", False))
                     break
         else:
             url = f"(error: {res.get('msg')})"
@@ -544,6 +569,8 @@ class CommandParser:
             f"  Engine:    {self.engines.current}\n"
             f"  Zoom:      {zoom}%"
         )
+        if muted:
+            text += "\n  Audio:     muted"
         if error:
             text += f"\n  Error:     failed to load {error}"
         self.term.print(text)
@@ -594,6 +621,9 @@ Find on page
 Zoom
   /F ZOOM IN|OUT|RESET|<N>  zoom page: step x1.1, reset, or set percent
                             (limits 25-500%); also Ctrl++, Ctrl+-, Ctrl+0
+
+Audio
+  /F MUTE[M] [ON|OFF|TOGGLE]  mute/unmute page audio (default: toggle; Ctrl+M)
 
 Search engines
   /F ENGINE[E] LIST[L]              show engines

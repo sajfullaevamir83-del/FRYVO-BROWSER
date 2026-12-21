@@ -41,6 +41,8 @@ def style_of(frags, text):
         ("/fes ddg", False),
         ("/ft", False),
         ("/f reload hard", False),
+        ("/fm on", False),
+        ("/f mute off", False),
         ("/fka example.com My Page", False),
         ("/f bookmark list", False),
         ("/f engine set ddg", False),

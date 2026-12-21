@@ -142,6 +142,22 @@ def test_stop_and_reload_hard_completion():
     assert texts(complete("/f reload x", 12, CTX)) == []
 
 
+def test_mute_completion():
+    items = texts(complete("/f", 2, CTX))
+    assert "/fm" in items
+    assert meta_of(complete("/fm", 3, CTX), "/fm") == "mute"
+    assert "/fmute" in items
+    assert texts(complete("/fm ", 4, CTX)) == ["on", "off", "toggle"]
+    assert meta_of(complete("/fm ", 4, CTX), "on") == "mute audio"
+    assert meta_of(complete("/fm ", 4, CTX), "off") == "unmute audio"
+    assert meta_of(complete("/fm ", 4, CTX), "toggle") == "toggle audio"
+    assert texts(complete("/fm o", 5, CTX)) == ["on", "off"]
+    assert texts(complete("/fm of", 6, CTX)) == ["off"]
+    assert texts(complete("/f m t", 6, CTX)) == ["toggle"]
+    assert texts(complete("/f mute o", 10, CTX)) == ["on", "off"]
+    assert texts(complete("/fm x", 5, CTX)) == []
+
+
 def test_full_words_after_space():
     result = complete("/f ", 3, CTX)
     items = texts(result)

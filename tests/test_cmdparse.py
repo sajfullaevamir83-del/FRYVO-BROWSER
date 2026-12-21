@@ -100,6 +100,16 @@ def test_stop_and_hard_reload():
     assert parse("/frt") == [["reload"], ["stop"]]
 
 
+def test_mute_short_and_full_forms():
+    assert parse("/fm") == [["mute"]]
+    assert parse("/fm on") == [["mute", "on"]]
+    assert parse("/fm off") == [["mute", "off"]]
+    assert parse("/f mute toggle") == [["mute", "toggle"]]
+    assert parse("/F MUTE ON") == [["MUTE", "ON"]]
+    assert parse("/f m off") == [["mute", "off"]]
+    assert parse("/fbm") == [["back"], ["mute"]]
+
+
 def test_find_full_word():
     assert parse("/F FIND hello world") == [["FIND", "hello", "world"]]
     assert parse("/f find next") == [["find", "next"]]

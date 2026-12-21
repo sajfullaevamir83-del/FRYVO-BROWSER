@@ -433,6 +433,8 @@ class SessionWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+0"), self).activated.connect(self.zoom_reset)
         # Жёсткая перезагрузка мимо кеша: Ctrl+Shift+R
         QShortcut(QKeySequence("Ctrl+Shift+R"), self).activated.connect(self.hard_reload)
+        # Беззвучный режим страницы: Ctrl+M
+        QShortcut(QKeySequence("Ctrl+M"), self).activated.connect(self.toggle_mute)
 
         if private:
             self.page.destroyed.connect(
@@ -599,6 +601,20 @@ class SessionWindow(QMainWindow):
         """
         self.page.triggerAction(QWebEnginePage.WebAction.Stop)
 
+    def is_muted(self):
+        try:
+            return bool(self.page.isAudioMuted())
+        except (AttributeError, RuntimeError):
+            return False
+
+    def set_muted(self, muted):
+        """Включить/выключить звук страницы (флаг на существующей странице)."""
+        self.page.setAudioMuted(bool(muted))
+        return self.is_muted()
+
+    def toggle_mute(self):
+        return self.set_muted(not self.is_muted())
+
     def zoom_percent(self):
         return round(self.view.zoomFactor() * 100)
 
@@ -744,6 +760,31 @@ def handle_ipc_main_thread(request):
         if session in windows:
             windows[session].stop()
         return {"status": "ok"}
+    elif action == "mute":
+        if session not in windows:
+            return {
+                "status": "error",
+                "msg": f"No open window for workspace '{session}'",
+            }
+        win = windows[session]
+        if "muted" in request and request.get("muted") is not None:
+            if not isinstance(request["muted"], bool):
+                return {"status": "error", "msg": "muted must be a boolean"}
+            muted = win.set_muted(request["muted"])
+        else:
+            mode = request.get("mode", "toggle")
+            if not isinstance(mode, str):
+                return {"status": "error", "msg": "mode must be a string"}
+            mode = mode.strip().lower()
+            if mode in ("", "toggle"):
+                muted = win.toggle_mute()
+            elif mode in ("on", "true", "mute", "1"):
+                muted = win.set_muted(True)
+            elif mode in ("off", "false", "unmute", "0"):
+                muted = win.set_muted(False)
+            else:
+                return {"status": "error", "msg": f"Unknown mute mode: {mode}"}
+        return {"status": "ok", "muted": bool(muted)}
     elif action == "find":
         if session not in windows:
             return {
@@ -821,6 +862,7 @@ def handle_ipc_main_thread(request):
                     "url": url,
                     "title": win.current_title(),
                     "zoom": win.zoom_percent(),
+                    "muted": win.is_muted(),
                     "error": getattr(win, "last_error", ""),
                 }
             )
@@ -836,6 +878,7 @@ def handle_ipc_main_thread(request):
                     "url": saved.get("url", "New Tab"),
                     "title": saved.get("title", ""),
                     "zoom": 100,
+                    "muted": False,
                     "error": "",
                 }
             )

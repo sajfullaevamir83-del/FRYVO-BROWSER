@@ -176,6 +176,133 @@ def test_ipc_stop_and_hard_reload_dispatch(monkeypatch):
     ] == "error"
 
 
+def test_mute_methods_toggle_existing_page():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakePage:
+        def __init__(self):
+            self.muted = False
+            self.calls = []
+
+        def isAudioMuted(self):
+            return self.muted
+
+        def setAudioMuted(self, muted):
+            self.calls.append(muted)
+            self.muted = bool(muted)
+
+    class FakeWin:
+        page = FakePage()
+        is_muted = bm.SessionWindow.is_muted
+        set_muted = bm.SessionWindow.set_muted
+        toggle_mute = bm.SessionWindow.toggle_mute
+
+    win = FakeWin()
+    assert win.is_muted() is False
+    assert win.set_muted(True) is True
+    assert win.is_muted() is True
+    assert win.toggle_mute() is False
+    assert win.toggle_mute() is True
+    assert win.page.calls == [True, False, True]
+
+
+def test_ipc_mute_dispatch_validation(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        def __init__(self):
+            self.muted = False
+
+        def is_muted(self):
+            return self.muted
+
+        def set_muted(self, value):
+            self.muted = bool(value)
+            return self.muted
+
+        def toggle_mute(self):
+            self.muted = not self.muted
+            return self.muted
+
+    win = FakeWin()
+    monkeypatch.setattr(bm, "windows", {"main": win})
+
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "main", "mode": "on"}
+    )
+    assert res == {"status": "ok", "muted": True}
+    assert win.muted is True
+
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "main", "mode": "off"}
+    )
+    assert res == {"status": "ok", "muted": False}
+
+    res = bm.handle_ipc_main_thread({"action": "mute", "session": "main"})
+    assert res == {"status": "ok", "muted": True}
+
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "main", "mode": "toggle"}
+    )
+    assert res == {"status": "ok", "muted": False}
+
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "main", "muted": True}
+    )
+    assert res == {"status": "ok", "muted": True}
+
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "main", "muted": "yes"}
+    )
+    assert res["status"] == "error"
+
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "main", "mode": 5}
+    )
+    assert res["status"] == "error"
+
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "main", "mode": "bogus"}
+    )
+    assert res["status"] == "error"
+
+    res = bm.handle_ipc_main_thread(
+        {"action": "mute", "session": "missing", "mode": "on"}
+    )
+    assert res["status"] == "error"
+
+
+def test_sessions_info_contains_muted(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        def current_url(self):
+            return "https://example.com"
+
+        def current_title(self):
+            return "Example"
+
+        def zoom_percent(self):
+            return 100
+
+        def is_muted(self):
+            return True
+
+    monkeypatch.setattr(bm, "windows", {"main": FakeWin()})
+    monkeypatch.setattr(
+        bm,
+        "_load_workspace_state",
+        lambda: {"saved": {"url": "https://saved.example", "title": "Saved"}},
+    )
+    res = bm.handle_ipc_main_thread({"action": "get_sessions_info"})
+    info = {s["name"]: s for s in res["sessions"]}
+    assert info["main"]["muted"] is True
+    assert info["saved"]["muted"] is False
+
+
 def test_load_finished_skips_record_during_traversal(monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from fryvo import browser_manager as bm

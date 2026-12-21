@@ -231,6 +231,85 @@ def test_help_mentions_stop_and_hard_reload(parser):
     assert "Ctrl+Shift+R" in out
 
 
+def test_mute_commands(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        return {"status": "ok", "muted": request.get("mode") != "off"}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.parse("/fm on")
+    assert calls[-1] == {"action": "mute", "session": "main", "mode": "on"}
+    assert "Audio muted." in term.output()
+
+    p.parse("/f mute off")
+    assert calls[-1] == {"action": "mute", "session": "main", "mode": "off"}
+    assert "Audio unmuted." in term.output()
+
+    p.parse("/fm")
+    assert calls[-1] == {"action": "mute", "session": "main", "mode": "toggle"}
+
+    p.parse("/F MUTE")
+    assert calls[-1]["mode"] == "toggle"
+
+    term.lines.clear()
+    p.parse("/fm maybe")
+    assert "Usage: /F MUTE [ON|OFF|TOGGLE]" in term.output()
+    assert len(calls) == 4
+
+    monkeypatch.setattr(
+        cp_module,
+        "send_ipc",
+        lambda req, timeout=2.0: {"status": "error", "msg": "boom"},
+    )
+    p.parse("/fm on")
+    assert "Browser Error: boom" in term.output()
+
+
+def test_status_shows_muted_only_when_muted(parser, monkeypatch):
+    p, term = parser
+
+    def fake_send(request, timeout=2.0):
+        return {
+            "status": "ok",
+            "sessions": [
+                {
+                    "name": "main",
+                    "url": "https://example.com",
+                    "title": "Example",
+                    "zoom": 100,
+                    "muted": True,
+                }
+            ],
+        }
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.cmd_status()
+    assert "Audio:     muted" in term.output()
+
+    term.lines.clear()
+
+    def fake_unmuted(request, timeout=2.0):
+        return {
+            "status": "ok",
+            "sessions": [{"name": "main", "url": "https://example.com"}],
+        }
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_unmuted)
+    p.cmd_status()
+    assert "Audio:" not in term.output()
+
+
+def test_help_mentions_mute(parser):
+    p, term = parser
+    p.parse("/f help")
+    out = term.output()
+    assert "/F MUTE[M] [ON|OFF|TOGGLE]" in out
+    assert "Ctrl+M" in out
+
+
 def test_cmd_find_search_and_report(parser, monkeypatch):
     p, term = parser
     calls = []

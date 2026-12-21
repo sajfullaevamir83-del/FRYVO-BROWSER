@@ -42,6 +42,7 @@ COMMANDS = {
     "f": ("forward", None),
     "r": ("reload", None),
     "t": ("stop", None),
+    "m": ("mute", "opt"),
     "i": ("status", None),
     "h": ("help", None),
     "v": ("version", None),
@@ -81,7 +82,7 @@ GROUPS = {
 FULL_WORDS = {
     "go", "open", "profile", "search", "back", "forward", "reload", "engine",
     "history", "session", "workspace", "status", "help", "version", "exit",
-    "find", "zoom", "bookmark", "stop", "hardreload",
+    "find", "zoom", "bookmark", "stop", "hardreload", "mute",
 }
 
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)

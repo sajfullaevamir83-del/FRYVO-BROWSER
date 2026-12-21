@@ -41,7 +41,7 @@ _FULL_GROUPS = {
     "session": "workspace",
 }
 _FULL_KINDS = {name: kind for name, kind in COMMANDS.values()}
-_FULL_KINDS.update({"find": "arg", "zoom": "opt", "reload": "opt"})
+_FULL_KINDS.update({"find": "arg", "zoom": "opt", "reload": "opt", "mute": "opt"})
 
 _GROUP_BY_NAME = {
     group_name: subs for group_name, subs in GROUPS.values()
@@ -112,7 +112,7 @@ def _finish_context(last, extra):
     if last is None:
         return None
     _kind_marker, name, sub, kind = last
-    if kind == "arg":
+    if kind in ("arg", "opt"):
         if extra:
             return None  # аргумент уже введён
         return ("arg", name, sub)
@@ -270,6 +270,16 @@ def _complete_argument(name, sub, token, ctx):
 
     if name == "reload" and sub is None:
         return _filter_candidates([("hard", "bypass cache")], token)
+
+    if name == "mute" and sub is None:
+        return _filter_candidates(
+            [
+                ("on", "mute audio"),
+                ("off", "unmute audio"),
+                ("toggle", "toggle audio"),
+            ],
+            token,
+        )
 
     if name in ("go", "open") and sub is None:
         history = _ctx_get(ctx, "history", []) or []
