@@ -14,6 +14,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import os
+
 from fryvo import __version__
 from fryvo.core.ipc import send_ipc
 from fryvo.core.search_engines import SearchEngineManager
@@ -77,6 +79,8 @@ class CommandParser:
         "G": "GO",
         "D": "DEL",
         "C": "CLEAR",
+        "X": "EXPORT",
+        "I": "IMPORT",
     }
 
     DOWNLOAD_ALIASES = {
@@ -268,6 +272,10 @@ class CommandParser:
             self.cmd_bookmark_del(sub_args)
         elif cmd_full == "BOOKMARK_CLEAR":
             self.bookmarks.clear(self.term)
+        elif cmd_full == "BOOKMARK_EXPORT":
+            self.cmd_bookmark_export(sub_args)
+        elif cmd_full == "BOOKMARK_IMPORT":
+            self.cmd_bookmark_import(sub_args)
         elif cmd_full == "DOWNLOAD":
             self.term.print("Usage: /F DOWNLOAD [LIST] [all]  (short: /fdl)")
         elif cmd_full == "DOWNLOAD_LIST":
@@ -390,6 +398,18 @@ class CommandParser:
                 "Usage: /F BOOKMARK DEL <number>  (numbers: /F BOOKMARK LIST)"
             )
         self.bookmarks.delete(int(arg), self.term)
+
+    def cmd_bookmark_export(self, args):
+        path = (args or "").strip() or os.path.expanduser(
+            "~/fryvo-bookmarks.json"
+        )
+        self.bookmarks.export(path, self.term)
+
+    def cmd_bookmark_import(self, args):
+        path = (args or "").strip()
+        if not path:
+            return self.term.print("Usage: /F BOOKMARK IMPORT <file>")
+        self.bookmarks.import_file(path, self.term)
 
     def cmd_logout(self):
         res = send_ipc({"action": "clear_logins"})
@@ -684,9 +704,16 @@ BOOKMARKS
   /f bookmark[k] go[g] <number>        open a bookmark by number
   /f bookmark[k] del[d] <number>       delete one bookmark
   /f bookmark[k] clear[c]              delete all bookmarks
+  /f bookmark[k] export[x] [file]      write all bookmarks to a JSON file
+                                       (default: ~/fryvo-bookmarks.json)
+  /f bookmark[k] import[i] <file>      read a JSON file and merge it into
+                                       the list (titles of existing
+                                       bookmarks are updated)
   How it works: bookmarks are stored and read only by the CLI (JSON on
   disk), so the browser daemon spends no RAM on them; go uses normal
-  navigation and records the visit in the workspace history.
+  navigation and records the visit in the workspace history. export and
+  import round-trip the same JSON format, so a file can be moved to
+  another machine.
 
 DOWNLOADS
   Files saved by the browser, newest first, one list for all workspaces.

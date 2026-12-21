@@ -19,6 +19,7 @@
 
 Проверяет цепочку CLI-команда -> IPC-обработчик -> SessionWindow:
   * закладки: /fka, /fkl, /fkg (реальный переход), /fkd, /fkc;
+  * экспорт/импорт закладок: /fkx и /fki ходят через один JSON-файл;
   * скачивания: реальный downloadRequested -> папка загрузок и /fdl;
   * mute: /fm on, /fm (toggle), /fm off, статус Audio: muted, Ctrl+M;
   * stop: /ft реально обрывает медленную загрузку локального сервера;
@@ -343,6 +344,24 @@ def main():
     assert "Deleted bookmark #1" in term.output()
     parser.parse("/fkc")
     assert "Cleared all bookmarks." in term.output()
+
+    # Экспорт/импорт: файл совпадает с форматом bookmarks.json, поэтому
+    # список переносится на другую машину (или в другой профиль) целиком.
+    term.lines.clear()
+    parser.parse(f"/fka 127.0.0.1:{port}/bookmarked Exported Title")
+    export_file = os.path.join(_TMP, "marks.json")
+    parser.parse(f"/fkx {export_file}")
+    assert f"Exported 1 bookmark(s) to {export_file}" in term.output(), (
+        term.output()
+    )
+    parser.parse("/fkc")
+    term.lines.clear()
+    parser.parse(f"/fki {export_file}")
+    assert "1 added, 0 updated" in term.output(), term.output()
+    parser.parse("/fkl")
+    assert "Exported Title" in term.output(), term.output()
+    parser.parse("/fkc")
+    assert parser.bookmarks.entries() == [], parser.bookmarks.entries()
 
     # 3. Mute: реальный флаг QWebEnginePage + отображение в /fi.
     term.lines.clear()

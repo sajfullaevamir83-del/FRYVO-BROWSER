@@ -59,6 +59,8 @@ GROUPS = {
         "g": ("go", "arg"),
         "d": ("del", "arg"),
         "c": ("clear", None),
+        "x": ("export", "opt"),   # файл необязателен: путь по умолчанию
+        "i": ("import", "arg"),
     }),
     "e": ("engine", {
         "l": ("list", None),

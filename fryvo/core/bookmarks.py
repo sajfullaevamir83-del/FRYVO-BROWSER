@@ -186,3 +186,96 @@ class BookmarkManager:
             if not self._write([]):
                 return term.print("Error: failed to save bookmarks.")
         term.print("Cleared all bookmarks.")
+
+    # ---------- экспорт / импорт ----------
+    @staticmethod
+    def _prepare_path(path):
+        return os.path.expanduser((path or "").strip())
+
+    @staticmethod
+    def _validate(raw):
+        """Список (url, title) из содержимого файла + число мусорных записей."""
+        valid, invalid = [], 0
+        for item in raw:
+            if not isinstance(item, dict):
+                invalid += 1
+                continue
+            url = item.get("url")
+            if not isinstance(url, str) or not looks_like_url(url):
+                invalid += 1
+                continue
+            title = item.get("title", "")
+            title = " ".join(title.split()) if isinstance(title, str) else ""
+            valid.append((normalize_url(url), title))
+        return valid, invalid
+
+    def export(self, path, term):
+        """Записать все закладки в JSON-файл (тот же формат, что и импорт)."""
+        path = self._prepare_path(path)
+        if not path:
+            return term.print("Usage: /F BOOKMARK EXPORT [file]")
+        with self._locked():
+            entries = self._load()
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(entries, f, ensure_ascii=False, indent=2)
+        except OSError as e:
+            return term.print(f"Error: failed to write {path}: {e}")
+        term.print(f"Exported {len(entries)} bookmark(s) to {path}")
+
+    def import_file(self, path, term):
+        """Прочитать JSON-файл и слить закладки в текущий список."""
+        path = self._prepare_path(path)
+        if not path:
+            return term.print("Usage: /F BOOKMARK IMPORT <file>")
+        try:
+            with open(path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except FileNotFoundError:
+            return term.print(f"Error: file not found: {path}")
+        except OSError as e:
+            return term.print(f"Error: failed to read {path}: {e}")
+        except ValueError:
+            return term.print(f"Error: {path} is not valid JSON.")
+        if not isinstance(raw, list):
+            return term.print(
+                f"Error: {path} is not a bookmarks file (expected a JSON list)."
+            )
+
+        valid, invalid = self._validate(raw)
+        added = updated = duplicates = over_limit = 0
+        seen = set()  # повтор внутри одного файла - дубликат
+        with self._locked():
+            entries = self._load()
+            known = {entry["url"]: index for index, entry in enumerate(entries)}
+            for url, title in valid:
+                if url in seen:
+                    duplicates += 1
+                    continue
+                seen.add(url)
+                index = known.get(url)
+                if index is not None:
+                    # Повторная закладка: обновляем название, если дали новое.
+                    if title and entries[index]["title"] != title:
+                        entries[index]["title"] = title
+                        updated += 1
+                    else:
+                        duplicates += 1
+                    continue
+                if len(entries) >= self.MAX_BOOKMARKS:
+                    over_limit += 1
+                    continue
+                entries.append({"url": url, "title": title})
+                known[url] = len(entries) - 1
+                added += 1
+            if (added or updated) and not self._write(entries):
+                return term.print("Error: failed to save bookmarks.")
+
+        parts = [f"{added} added", f"{updated} updated"]
+        if duplicates:
+            parts.append(f"{duplicates} duplicates")
+        if invalid:
+            parts.append(f"{invalid} invalid")
+        if over_limit:
+            parts.append(f"{over_limit} over the {self.MAX_BOOKMARKS} limit")
+        term.print("Imported bookmarks: " + ", ".join(parts) + ".")

@@ -14,6 +14,8 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import json
+
 import pytest
 
 from fryvo.core import command_parser as cp_module
@@ -550,6 +552,46 @@ def test_bookmark_add_invalid_url_via_parser(parser):
     assert "Error: not a valid URL." in term.output()
 
 
+def test_bookmark_export_import_via_parser(parser, tmp_path, monkeypatch):
+    p, term = parser
+    # путь по умолчанию (~) не должен уходить в настоящую домашнюю папку
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    p.parse("/fka example.com Example")
+
+    # экспорт по умолчанию и в указанный файл
+    p.parse("/fkx")
+    assert "Exported 1 bookmark(s) to" in term.output()
+    assert "fryvo-bookmarks.json" in term.output()
+
+    out = tmp_path / "exported.json"
+    term.lines.clear()
+    p.parse(f"/fkx {out}")
+    assert f"Exported 1 bookmark(s) to {out}" in term.output()
+    assert json.loads(out.read_text(encoding="utf-8")) == [
+        {"url": "http://example.com", "title": "Example"}
+    ]
+
+    # импорт в чистое хранилище (второй "компьютер")
+    p.parse("/fkc")
+    term.lines.clear()
+    p.parse(f"/fki {out}")
+    assert "1 added, 0 updated" in term.output()
+    assert p.bookmarks.entries() == [
+        {"url": "http://example.com", "title": "Example"}
+    ]
+
+    # ошибки: нет файла, нет аргумента
+    term.lines.clear()
+    p.parse(f"/fki {tmp_path / 'missing.json'}")
+    assert "Error: file not found:" in term.output()
+    p.parse("/f bookmark import")
+    assert "Usage: /F BOOKMARK IMPORT <file>" in term.output()
+    p.parse("/f bookmark export")
+    assert "Exported" in term.output()  # без аргумента - путь по умолчанию
+
+
 def test_download_list_via_parser(parser, monkeypatch):
     p, term = parser
 
@@ -585,6 +627,14 @@ def test_help_mentions_downloads(parser):
     out = term.output()
     assert "\nDOWNLOADS\n" in f"\n{out}\n"
     assert "/f download[d] list[l] [all]" in out
+
+
+def test_help_mentions_bookmark_transfer(parser):
+    p, term = parser
+    p.parse("/f help")
+    out = term.output()
+    assert "/f bookmark[k] export[x] [file]" in out
+    assert "/f bookmark[k] import[i] <file>" in out
 
 
 def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):

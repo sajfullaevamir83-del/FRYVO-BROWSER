@@ -90,6 +90,20 @@ def test_bookmark_short_and_full_forms():
     assert parse("/f k list") == [["bookmark", "list"]]
 
 
+def test_bookmark_export_import_forms():
+    assert parse("/fkx ~/marks.json") == [["bookmark", "export", "~/marks.json"]]
+    assert parse("/fkx") == [["bookmark", "export"]]  # путь по умолчанию
+    assert parse("/fki marks.json") == [["bookmark", "import", "marks.json"]]
+    assert parse("/f bookmark export out.json") == [
+        ["bookmark", "export", "out.json"]
+    ]
+    assert parse("/f k import in.json") == [["bookmark", "import", "in.json"]]
+    assert parse("/f bookmark import") == [["bookmark", "import"]]
+    assert parse("/F BOOKMARK EXPORT out.json") == [
+        ["BOOKMARK", "EXPORT", "out.json"]
+    ]
+
+
 def test_download_list_forms():
     assert parse("/fdl") == [["download", "list"]]
     assert parse("/fdl all") == [["download", "list", "all"]]
@@ -171,6 +185,7 @@ def test_group_without_subcommand_in_rest():
         "/f3",              # число без команды
         "/fd",              # группа download без подкоманды
         "/fdx",             # неизвестная подкоманда download
+        "/fki",             # import требует файл
         "/fdlz",            # list с аргументом должен быть последним
     ],
 )

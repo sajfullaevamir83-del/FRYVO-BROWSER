@@ -48,6 +48,8 @@ def style_of(frags, text):
         ("/f mute off", False),
         ("/fka example.com My Page", False),
         ("/f bookmark list", False),
+        ("/fkx ~/marks.json", False),
+        ("/f bookmark import in.json", False),
         ("/fdl", False),
         ("/f d list all", False),
         ("/f download list", False),

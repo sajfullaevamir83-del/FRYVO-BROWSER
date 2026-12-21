@@ -100,6 +100,11 @@ def test_bookmark_commands_and_arguments():
     assert "/fkg" in items
     assert "/fkd" in items
     assert "/fkc" in items
+    # экспорт/импорт закладок
+    assert "/fkx" in items
+    assert meta_of(complete("/fk", 3, ctx), "/fkx") == "bookmark export"
+    assert "/fki" in items
+    assert meta_of(complete("/fk", 3, ctx), "/fki") == "bookmark import"
     assert texts(complete("/f book", 7, ctx)) == ["bookmark"]
 
     go = complete("/fkg ", 5, ctx)

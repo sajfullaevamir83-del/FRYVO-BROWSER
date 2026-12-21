@@ -152,3 +152,138 @@ def test_bookmark_limit(tmp_path, monkeypatch):
     mgr.add("b.example", "", term)
     assert "Error: bookmark limit reached (1)." in term.output()
     assert len(mgr.entries()) == 1
+
+
+def test_export_writes_native_json(tmp_path):
+    mgr, term = make(tmp_path)
+    mgr.add("example.com", "Example", term)
+    mgr.add("https://ya.ru", "", term)
+
+    out = tmp_path / "out.json"
+    mgr.export(str(out), term)
+    assert "Exported 2 bookmark(s) to" in term.output()
+    assert json.loads(out.read_text(encoding="utf-8")) == [
+        {"url": "http://example.com", "title": "Example"},
+        {"url": "https://ya.ru", "title": ""},
+    ]
+
+
+def test_export_empty_list_still_writes_file(tmp_path):
+    mgr, term = make(tmp_path)
+    out = tmp_path / "empty.json"
+    mgr.export(str(out), term)
+    assert "Exported 0 bookmark(s) to" in term.output()
+    assert json.loads(out.read_text(encoding="utf-8")) == []
+
+
+def test_export_to_missing_directory_reports_error(tmp_path):
+    mgr, term = make(tmp_path)
+    mgr.export(str(tmp_path / "nodir" / "marks.json"), term)
+    assert "Error: failed to write" in term.output()
+    assert not (tmp_path / "nodir").exists()
+
+
+def test_export_expands_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    mgr, term = make(tmp_path)
+    mgr.add("example.com", "", term)
+    mgr.export("~/marks.json", term)
+    assert (tmp_path / "marks.json").exists()
+    assert "Exported 1 bookmark(s) to" in term.output()
+
+
+def test_import_roundtrip_into_empty_store(tmp_path):
+    src, term = make(tmp_path)
+    src.add("example.com", "Example", term)
+    export_path = tmp_path / "marks.json"
+    src.export(str(export_path), term)
+
+    dst_path = tmp_path / "other" / "bookmarks.json"
+    dst = BookmarkManager(str(dst_path))
+    term2 = FakeTerm()
+    dst.import_file(str(export_path), term2)
+    assert "1 added, 0 updated" in term2.output()
+    assert dst.entries() == [{"url": "http://example.com", "title": "Example"}]
+
+
+def test_import_merges_updates_and_counts(tmp_path):
+    src = tmp_path / "in.json"
+    src.write_text(
+        json.dumps(
+            [
+                {"url": "https://a.example", "title": "A2"},
+                {"url": "https://b.example", "title": "B"},
+                {"url": "https://a.example", "title": "dup"},
+                {"url": "not a url"},
+                "junk",
+                {"title": "no url"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    mgr, term = make(tmp_path)
+    mgr.add("https://a.example", "A", term)
+
+    mgr.import_file(str(src), term)
+    out = term.output()
+    assert "1 added, 1 updated, 1 duplicates, 3 invalid" in out
+    assert mgr.entries() == [
+        {"url": "https://a.example", "title": "A2"},
+        {"url": "https://b.example", "title": "B"},
+    ]
+
+
+def test_import_does_not_touch_store_when_nothing_valid(tmp_path):
+    src = tmp_path / "in.json"
+    src.write_text(json.dumps(["junk", 42]), encoding="utf-8")
+    mgr, term = make(tmp_path)
+    mgr.add("keep.example", "", term)
+
+    mgr.import_file(str(src), term)
+    assert "0 added, 0 updated, 2 invalid" in term.output()
+    assert [e["url"] for e in mgr.entries()] == ["http://keep.example"]
+
+
+def test_import_respects_bookmark_limit(tmp_path, monkeypatch):
+    src = tmp_path / "in.json"
+    src.write_text(
+        json.dumps(
+            [{"url": f"https://site{i}.example"} for i in range(3)]
+        ),
+        encoding="utf-8",
+    )
+    mgr, term = make(tmp_path)
+    monkeypatch.setattr(mgr, "MAX_BOOKMARKS", 2)
+    mgr.import_file(str(src), term)
+    out = term.output()
+    assert "2 added" in out
+    assert "1 over the 2 limit" in out
+    assert len(mgr.entries()) == 2
+
+
+def test_import_error_paths(tmp_path):
+    mgr, term = make(tmp_path)
+
+    mgr.import_file(str(tmp_path / "missing.json"), term)
+    assert "Error: file not found:" in term.output()
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("{broken", encoding="utf-8")
+    term.lines.clear()
+    mgr.import_file(str(bad), term)
+    assert "is not valid JSON" in term.output()
+
+    shaped = tmp_path / "shaped.json"
+    shaped.write_text('{"url": "https://a.example"}', encoding="utf-8")
+    term.lines.clear()
+    mgr.import_file(str(shaped), term)
+    assert "expected a JSON list" in term.output()
+
+    term.lines.clear()
+    mgr.import_file("", term)
+    assert "Usage: /F BOOKMARK IMPORT <file>" in term.output()
+
+    term.lines.clear()
+    mgr.export("", term)
+    assert "Usage: /F BOOKMARK EXPORT [file]" in term.output()
+    assert mgr.entries() == []
