@@ -19,6 +19,7 @@ from fryvo.core.ipc import send_ipc
 from fryvo.core.search_engines import SearchEngineManager
 from fryvo.core.history_manager import HistoryManager
 from fryvo.core.bookmarks import BookmarkManager
+from fryvo.core.downloads import DownloadManager
 from fryvo.core.cmdparse import parse as parse_vim, ParseError
 from fryvo.core.profile import ProfileStore
 from fryvo.core.url_detect import looks_like_url, normalize_url
@@ -45,6 +46,7 @@ class CommandParser:
         "M": "MUTE",
         "V": "VERSION",
         "X": "EXIT",
+        "D": "DOWNLOAD",
     }
 
     SESSION_ALIASES = {
@@ -77,6 +79,10 @@ class CommandParser:
         "C": "CLEAR",
     }
 
+    DOWNLOAD_ALIASES = {
+        "L": "LIST",
+    }
+
     def __init__(self, session_manager, terminal, config=None):
         self.sm = session_manager
         self.term = terminal
@@ -84,6 +90,7 @@ class CommandParser:
         self.engines = SearchEngineManager(config)
         self.history = HistoryManager(config)
         self.bookmarks = BookmarkManager()
+        self.downloads = DownloadManager()
         self.search_mode = False
         self.user = ProfileStore()
 
@@ -191,7 +198,7 @@ class CommandParser:
         cmd_full = cmd_base
         sub_args = args
 
-        if cmd_base in ["SESSION", "ENGINE", "HISTORY", "BOOKMARK"]:
+        if cmd_base in ["SESSION", "ENGINE", "HISTORY", "BOOKMARK", "DOWNLOAD"]:
             sub_parts = args.split(" ", 1)
             if sub_parts and sub_parts[0]:
                 sub_cmd = sub_parts[0].upper()
@@ -200,6 +207,7 @@ class CommandParser:
                     "ENGINE": self.ENGINE_ALIASES,
                     "HISTORY": self.HISTORY_ALIASES,
                     "BOOKMARK": self.BOOKMARK_ALIASES,
+                    "DOWNLOAD": self.DOWNLOAD_ALIASES,
                 }[cmd_base]
                 sub_cmd = alias_table.get(sub_cmd, sub_cmd)
                 sub_args = sub_parts[1] if len(sub_parts) > 1 else ""
@@ -260,6 +268,10 @@ class CommandParser:
             self.cmd_bookmark_del(sub_args)
         elif cmd_full == "BOOKMARK_CLEAR":
             self.bookmarks.clear(self.term)
+        elif cmd_full == "DOWNLOAD":
+            self.term.print("Usage: /F DOWNLOAD [LIST] [all]  (short: /fdl)")
+        elif cmd_full == "DOWNLOAD_LIST":
+            self.downloads.list(self.term, sub_args)
         elif cmd_full == "PROFILE":
             self.cmd_profile(sub_args)
         elif cmd_full == "STATUS":
@@ -675,6 +687,16 @@ BOOKMARKS
   How it works: bookmarks are stored and read only by the CLI (JSON on
   disk), so the browser daemon spends no RAM on them; go uses normal
   navigation and records the visit in the workspace history.
+
+DOWNLOADS
+  Files saved by the browser, newest first, one list for all workspaces.
+  /f download[d] list[l] [all]  show recent downloads with their state,
+                                size on disk and source URL (short: /fdl,
+                                /fdl all shows everything)
+  How it works: the daemon records every download into downloads.json
+  with its URL and final state (done, cancelled, interrupted); the list
+  shows the file size while the file is on disk and marks missing files.
+  The last 500 entries are kept.
 
 WORKSPACES
   A named browser window with its own page and history.

@@ -112,6 +112,27 @@ def test_bookmark_commands_and_arguments():
     assert complete("/fk list ", 9, ctx) == []
 
 
+def test_download_commands_completion():
+    # группа download: /fd, /fdl и полное слово
+    items = texts(complete("/f", 2, CTX))
+    assert "/fd" in items
+    assert meta_of(complete("/f", 2, CTX), "/fd") == "download"
+    assert "/fdl" in items
+    assert meta_of(complete("/f", 2, CTX), "/fdl") == "download list"
+    assert "/fdownload" in items
+    assert texts(complete("/f down", 7, CTX)) == ["download"]
+
+    subs = complete("/fd", 3, CTX)
+    # полное слово download тоже подхватывается по префиксу
+    assert texts(subs) == ["/fd", "/fdl", "/fdownload"]
+    assert meta_of(subs, "/fdl") == "download list"
+
+    # аргумент list - опциональный all
+    assert texts(complete("/fdl ", 5, CTX)) == ["all"]
+    line = "/fdl all "
+    assert complete(line, len(line), CTX) == []
+
+
 def test_command_prefix_filters_and_is_case_insensitive():
     fe_items = texts(complete("/fe", 3, CTX))
     assert set(fe_items) == {

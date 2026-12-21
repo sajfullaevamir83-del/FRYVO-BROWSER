@@ -48,6 +48,9 @@ def style_of(frags, text):
         ("/f mute off", False),
         ("/fka example.com My Page", False),
         ("/f bookmark list", False),
+        ("/fdl", False),
+        ("/f d list all", False),
+        ("/f download list", False),
         ("/f engine set ddg", False),
         ("/fengine set ddg", False),
         ("/fhelp", False),
@@ -84,6 +87,16 @@ def test_count_and_group_styles():
     assert style_of(frags, "e") == "class:group"
     assert style_of(frags, "s") == "class:key"
     assert style_of(frags, "ddg") == "class:arg"
+
+    # группа download и её подкоманда list
+    frags = highlight_line("/f d list all")
+    assert style_of(frags, "d") == "class:group"
+    assert style_of(frags, "list") == "class:key"
+    assert style_of(frags, "all") == "class:arg"
+
+    frags = highlight_line("/fdl")
+    assert style_of(frags, "d") == "class:group"
+    assert style_of(frags, "l") == "class:key"
 
 
 def test_unknown_command_is_error():

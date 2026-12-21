@@ -40,6 +40,7 @@ _FULL_GROUPS = {
     "history": "y",
     "workspace": "w",
     "session": "w",
+    "download": "d",
 }
 
 HISTORY_FILE = str(input_history_path())

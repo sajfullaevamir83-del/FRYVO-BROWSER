@@ -39,6 +39,7 @@ _FULL_GROUPS = {
     "history": "history",
     "workspace": "workspace",
     "session": "workspace",
+    "download": "download",
 }
 _FULL_KINDS = {name: kind for name, kind in COMMANDS.values()}
 _FULL_KINDS.update({"find": "arg", "zoom": "opt", "reload": "opt", "mute": "opt"})
@@ -267,6 +268,9 @@ def _complete_argument(name, sub, token, ctx):
             for alias in aliases:
                 candidates.append((alias, "alias"))
         return _filter_candidates(candidates, token)
+
+    if name == "download" and sub == "list":
+        return _filter_candidates([("all", "show every entry")], token)
 
     if name == "reload" and sub is None:
         return _filter_candidates([("hard", "bypass cache")], token)

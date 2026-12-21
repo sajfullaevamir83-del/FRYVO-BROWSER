@@ -19,6 +19,7 @@
 
 Проверяет цепочку CLI-команда -> IPC-обработчик -> SessionWindow:
   * закладки: /fka, /fkl, /fkg (реальный переход), /fkd, /fkc;
+  * скачивания: реальный downloadRequested -> папка загрузок и /fdl;
   * mute: /fm on, /fm (toggle), /fm off, статус Audio: muted, Ctrl+M;
   * stop: /ft реально обрывает медленную загрузку локального сервера;
   * hard reload: /f reload hard и Ctrl+Shift+R идут мимо HTTP-кеша;
@@ -107,6 +108,19 @@ def _make_handler(state):
                         f"<body>response {n}</body></html>",
                         headers=[("Cache-Control", "max-age=3600")],
                     )
+                elif self.path == "/file.bin":
+                    # Отдаём бинарник как вложение: Chromium должен
+                    # отдать его обработчику downloadRequested.
+                    data = b"x" * 4096
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header(
+                        "Content-Disposition",
+                        'attachment; filename="payload.bin"',
+                    )
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
                 elif self.path == "/slow":
                     state.slow_started.set()
                     self.send_response(200)
@@ -391,6 +405,45 @@ def main():
     # После остановки окно живо и снова нормально грузит страницы.
     run_and_wait_load(win, lambda: parser.parse(f"/fg {base}/page"))
     assert win.current_title() == "FRYVO Test Page"
+
+    # 5b. Скачивание: файл уходит в папку загрузок и попадает в /FDL.
+    downloads_dir = os.path.join(_TMP, "downloads")
+
+    def _test_downloads_dir():
+        os.makedirs(downloads_dir, exist_ok=True)
+        return downloads_dir
+
+    bm._downloads_dir = _test_downloads_dir  # не трогаем настоящий ~/Downloads
+    downloads_file = os.path.join(
+        _TMP, "data", "fryvo", "profiles", "default", "downloads.json"
+    )
+
+    def _download_finished():
+        if not os.path.exists(downloads_file):
+            return False
+        with open(downloads_file, encoding="utf-8") as f:
+            entries = json.load(f)
+        return bool(entries) and entries[0]["state"] == "completed"
+
+    term.lines.clear()
+    parser.parse(f"/fg {base}/file.bin")
+    assert wait_until(_download_finished, 15.0), "скачивание не завершилось"
+
+    with open(downloads_file, encoding="utf-8") as f:
+        entry = json.load(f)[0]
+    assert entry["url"] == f"{base}/file.bin", entry
+    assert entry["file"] == os.path.join(downloads_dir, "payload.bin"), entry
+    assert os.path.exists(entry["file"]), entry
+    assert os.path.getsize(entry["file"]) == 4096, entry
+
+    term.lines.clear()
+    parser.parse("/fdl")
+    out = term.output()
+    assert "1 total, newest first" in out, out
+    assert "payload.bin" in out, out
+    assert "4.0 KB" in out, out
+    assert "✓" in out, out
+    assert f"{base}/file.bin" in out, out
 
     # 6. Минимальный расход ОЗУ: никаких новых окон/процессов рендеринга,
     #    RSS демона после всех операций почти не изменился.

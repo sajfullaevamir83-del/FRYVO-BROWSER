@@ -550,6 +550,43 @@ def test_bookmark_add_invalid_url_via_parser(parser):
     assert "Error: not a valid URL." in term.output()
 
 
+def test_download_list_via_parser(parser, monkeypatch):
+    p, term = parser
+
+    # пустой список
+    p.parse("/fdl")
+    assert term.output() == "No downloads."
+
+    # демон записал скачивание - список его показывает
+    p.downloads.record("https://example.com/file.zip", "/tmp/file.zip")
+    p.downloads.update("/tmp/file.zip", "completed")
+    term.lines.clear()
+    p.parse("/f download list")
+    out = term.output()
+    assert "1 total, newest first" in out
+    assert "/tmp/file.zip" in out
+    assert "https://example.com/file.zip" in out
+    assert "✓" in out
+
+    # без подкоманды - подсказка
+    term.lines.clear()
+    p.parse("/f download")
+    assert "Usage: /F DOWNLOAD [LIST] [all]" in term.output()
+
+    # подкоманда all передаётся в список
+    term.lines.clear()
+    p.parse("/fdl all")
+    assert "1 total" in term.output()
+
+
+def test_help_mentions_downloads(parser):
+    p, term = parser
+    p.parse("/f help")
+    out = term.output()
+    assert "\nDOWNLOADS\n" in f"\n{out}\n"
+    assert "/f download[d] list[l] [all]" in out
+
+
 def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):
     p, term = parser
     p.parse("/f help")
@@ -567,6 +604,7 @@ def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):
         "SEARCH ENGINES",
         "HISTORY",
         "BOOKMARKS",
+        "DOWNLOADS",
         "WORKSPACES",
         "PROFILE",
         "SYSTEM",

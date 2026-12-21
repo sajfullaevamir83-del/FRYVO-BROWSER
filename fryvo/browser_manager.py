@@ -32,6 +32,7 @@ from PyQt6.QtWebEngineCore import (
 from PyQt6.QtGui import QKeySequence, QShortcut
 from fryvo.core.profile import ProfileStore, build_accept_language, normalize_lang
 from fryvo.core.history_manager import HistoryManager
+from fryvo.core.downloads import DownloadManager
 from fryvo.core.url_detect import normalize_url
 from PyQt6.QtCore import (
     QUrl,
@@ -129,13 +130,32 @@ def _unique_download_name(directory, filename):
     return candidate
 
 
+def _record_download(url, path):
+    """Записать новое скачивание в downloads.json (не роняет само скачивание)."""
+    try:
+        DownloadManager().record(url, path)
+    except Exception:
+        log.exception("Failed to record download: %s", path)
+
+
+def _update_download_state(path, state):
+    """Отметить итог скачивания: completed / cancelled / interrupted."""
+    try:
+        DownloadManager().update(path, state)
+    except Exception:
+        log.exception("Failed to update download state: %s", path)
+
+
 def _on_download_state_changed(download, target, state):
     states = QWebEngineDownloadRequest.DownloadState
     if state == states.DownloadCompleted:
+        _update_download_state(target, "completed")
         log.info("Download finished: %s", target)
     elif state == states.DownloadCancelled:
+        _update_download_state(target, "cancelled")
         log.info("Download cancelled: %s", target)
     elif state == states.DownloadInterrupted:
+        _update_download_state(target, "interrupted")
         log.error(
             "Download interrupted: %s (%s)",
             target,
@@ -162,6 +182,8 @@ def _on_download_requested(download):
             target,
             download.url().toString(),
         )
+        # Список скачанных файлов (/FDL) ведётся отдельно от лога.
+        _record_download(download.url().toString(), target)
     except Exception:
         log.exception("Failed to start download")
         try:

@@ -90,6 +90,17 @@ def test_bookmark_short_and_full_forms():
     assert parse("/f k list") == [["bookmark", "list"]]
 
 
+def test_download_list_forms():
+    assert parse("/fdl") == [["download", "list"]]
+    assert parse("/fdl all") == [["download", "list", "all"]]
+    assert parse("/f d list") == [["download", "list"]]
+    assert parse("/f download list") == [["download", "list"]]
+    assert parse("/f download list all") == [["download", "list", "all"]]
+    assert parse("/F DOWNLOAD LIST") == [["DOWNLOAD", "LIST"]]
+    assert parse("/f download") == [["download"]]
+    assert parse("/fdownload") == [["download"]]
+
+
 def test_short_commands_for_find_zoom_hardreload():
     assert parse("/fn hello world") == [["find", "hello", "world"]]
     assert parse("/fn") == [["find"]]
@@ -158,6 +169,9 @@ def test_group_without_subcommand_in_rest():
         "/f2g example.com", # повтор с аргументом
         "/f0b",             # повтор меньше 1
         "/f3",              # число без команды
+        "/fd",              # группа download без подкоманды
+        "/fdx",             # неизвестная подкоманда download
+        "/fdlz",            # list с аргументом должен быть последним
     ],
 )
 def test_parse_errors(line):

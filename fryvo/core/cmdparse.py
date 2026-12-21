@@ -79,13 +79,16 @@ GROUPS = {
         "c": ("clear", "opt"),
         "d": ("del", "arg"),
     }),
+    "d": ("download", {
+        "l": ("list", "opt"),
+    }),
 }
 
 # Полные слова имеют приоритет над цепочкой букв: /f help, /f engine set ddg
 FULL_WORDS = {
     "go", "open", "profile", "search", "back", "forward", "reload", "engine",
     "history", "session", "workspace", "status", "help", "version", "exit",
-    "find", "zoom", "bookmark", "stop", "hardreload", "mute",
+    "find", "zoom", "bookmark", "stop", "hardreload", "mute", "download",
 }
 
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
