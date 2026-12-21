@@ -14,7 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Профиль пользователя FRYVO (бета): имя и язык страниц.
+"""Профиль пользователя FRYVO: имя и язык страниц.
 
 Хранится в ~/.config/fryvo/profile.json (или в $XDG_CONFIG_HOME/fryvo),
 то есть вне проекта и не попадает в git.
@@ -173,7 +173,7 @@ class ProfileStore:
         return f"{self.lang} ({name})" if name else self.lang
 
     def card(self, engine):
-        title = "FRYVO · Profile (beta)"
+        title = "FRYVO · Profile"
         rows = [
             f"Hello, {self.name}!",
             "",

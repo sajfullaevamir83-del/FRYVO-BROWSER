@@ -532,7 +532,7 @@ Workspaces (a named browser window with its own page and history)
   history, nothing saved, wiped when FRYVO exits. Prompt: fryvo[private:name]>
   /F SESSION ... still works as the old name for /F WORKSPACE.
 
-Profile (beta)
+Profile
   /F PROFILE[P]                     show your profile: name, language, search engine
   /F PROFILE[P] SET NAME <name>     change the name
   /F PROFILE[P] SET LANG <code>     page language: ru, en, ky, ru-RU (AUTO = system default)
