@@ -90,6 +90,20 @@ def test_bookmark_short_and_full_forms():
     assert parse("/f k list") == [["bookmark", "list"]]
 
 
+def test_short_commands_for_find_zoom_hardreload():
+    assert parse("/fn hello world") == [["find", "hello", "world"]]
+    assert parse("/fn") == [["find"]]
+    assert parse("/fn next") == [["find", "next"]]
+    assert parse("/f find clear") == [["find", "clear"]]
+    assert parse("/fz") == [["zoom"]]
+    assert parse("/fz in") == [["zoom", "in"]]
+    assert parse("/fz 150") == [["zoom", "150"]]
+    assert parse("/f zoom out") == [["zoom", "out"]]
+    assert parse("/fu") == [["hardreload"]]
+    assert parse("/f u") == [["hardreload"]]
+    assert parse("/f hardreload") == [["hardreload"]]
+
+
 def test_stop_and_hard_reload():
     assert parse("/ft") == [["stop"]]
     assert parse("/f stop") == [["stop"]]
@@ -139,7 +153,7 @@ def test_group_without_subcommand_in_rest():
     [
         "/fg",              # обязателен аргумент
         "/fes",             # подкоманда требует аргумент
-        "/fz",              # неизвестная буква
+        "/fq",              # неизвестная буква
         "/fez",             # неизвестная подкоманда группы
         "/f2g example.com", # повтор с аргументом
         "/f0b",             # повтор меньше 1

@@ -40,6 +40,9 @@ def style_of(frags, text):
         ("/fg example.com", False),
         ("/fes ddg", False),
         ("/ft", False),
+        ("/fu", False),
+        ("/fn hello world", False),
+        ("/fz in", False),
         ("/f reload hard", False),
         ("/fm on", False),
         ("/f mute off", False),
@@ -84,7 +87,7 @@ def test_count_and_group_styles():
 
 
 def test_unknown_command_is_error():
-    assert style_of(highlight_line("/fz"), "z") == "class:error"
+    assert style_of(highlight_line("/fq"), "q") == "class:error"
     assert style_of(highlight_line("/fesb"), "b") == "class:error"
     assert highlight_line("/other") == [("class:error", "/other")]
 

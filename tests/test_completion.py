@@ -129,6 +129,32 @@ def test_command_prefix_filters_and_is_case_insensitive():
     assert texts(complete("/F", 2, CTX))[0] == "/fg"
 
 
+def test_find_zoom_hardreload_short_completion():
+    items = texts(complete("/f", 2, CTX))
+    for short, meta in (("/fn", "find"), ("/fz", "zoom"), ("/fu", "hardreload")):
+        assert short in items
+        assert meta_of(complete(short, len(short), CTX), short) == meta
+    assert "/ffind" in items
+    assert "/fzoom" in items
+
+    zoom = complete("/fz ", 4, CTX)
+    assert texts(zoom) == ["in", "out", "reset"]
+    assert meta_of(zoom, "in") == "zoom in (x1.1)"
+    assert meta_of(zoom, "out") == "zoom out (/1.1)"
+    assert meta_of(zoom, "reset") == "reset zoom to 100%"
+    assert texts(complete("/fz o", 5, CTX)) == ["out"]
+    assert texts(complete("/f zoom r", 10, CTX)) == ["reset"]
+    assert complete("/fz 150", 7, CTX) == []
+
+    find = complete("/fn ", 4, CTX)
+    assert texts(find) == ["next", "prev", "clear"]
+    assert meta_of(find, "next") == "next match"
+    assert meta_of(find, "prev") == "previous match"
+    assert meta_of(find, "clear") == "clear highlighting"
+    assert texts(complete("/fn n", 5, CTX)) == ["next"]
+    assert texts(complete("/f find p", 10, CTX)) == ["prev"]
+
+
 def test_stop_and_reload_hard_completion():
     assert "/ft" in texts(complete("/f", 2, CTX))
     assert meta_of(complete("/ft", 3, CTX), "/ft") == "stop"

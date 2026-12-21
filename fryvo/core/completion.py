@@ -271,6 +271,26 @@ def _complete_argument(name, sub, token, ctx):
     if name == "reload" and sub is None:
         return _filter_candidates([("hard", "bypass cache")], token)
 
+    if name == "zoom" and sub is None:
+        return _filter_candidates(
+            [
+                ("in", "zoom in (x1.1)"),
+                ("out", "zoom out (/1.1)"),
+                ("reset", "reset zoom to 100%"),
+            ],
+            token,
+        )
+
+    if name == "find" and sub is None:
+        return _filter_candidates(
+            [
+                ("next", "next match"),
+                ("prev", "previous match"),
+                ("clear", "clear highlighting"),
+            ],
+            token,
+        )
+
     if name == "mute" and sub is None:
         return _filter_candidates(
             [

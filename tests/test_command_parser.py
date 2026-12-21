@@ -310,6 +310,49 @@ def test_help_mentions_mute(parser):
     assert "Ctrl+M" in out
 
 
+def test_short_commands_find_zoom_hardreload(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        action = request.get("action")
+        if action == "find":
+            return {"status": "ok", "matches": 2, "active": 1}
+        if action == "zoom":
+            mode = request.get("mode")
+            if mode == "in":
+                return {"status": "ok", "percent": 110, "factor": 1.1}
+            return {"status": "ok", "percent": 150, "factor": 1.5}
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+
+    p.parse("/fn hello world")
+    assert calls[-1] == {"action": "find", "session": "main", "text": "hello world"}
+    assert "Match 1 of 2" in term.output()
+
+    p.parse("/fn next")
+    assert calls[-1] == {"action": "find", "session": "main", "next": True}
+
+    p.parse("/fz in")
+    assert calls[-1] == {"action": "zoom", "session": "main", "mode": "in"}
+    assert "Zoom: 110%" in term.output()
+
+    p.parse("/fz 150")
+    assert calls[-1] == {
+        "action": "zoom",
+        "session": "main",
+        "mode": "percent",
+        "percent": 150.0,
+    }
+    assert "Zoom: 150%" in term.output()
+
+    p.parse("/fu")
+    assert calls[-1] == {"action": "hard_reload", "session": "main"}
+    assert "Reloaded page (cache bypassed)." in term.output()
+
+
 def test_cmd_find_search_and_report(parser, monkeypatch):
     p, term = parser
     calls = []
