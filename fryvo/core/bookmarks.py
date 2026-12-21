@@ -1,0 +1,188 @@
+# FRYVO Browser Terminal Edition
+# Copyright (C) 2026 FRYVONYX
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Закладки пользователя.
+
+Хранятся в данных профиля (~/.local/share/fryvo/profiles/default/
+bookmarks.json) списком [{"url": ..., "title": ...}]. Файл читается
+только во время выполнения команды /F BOOKMARK, а демон и QtWebEngine
+о закладках вообще не знают: лишних объектов в памяти браузера нет.
+"""
+import contextlib
+import json
+import os
+from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # не Linux - работаем без блокировки
+    fcntl = None
+
+from fryvo.core.paths import profile_data_dir
+from fryvo.core.url_detect import looks_like_url, normalize_url
+
+
+class BookmarkManager:
+    MAX_BOOKMARKS = 500
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else profile_data_dir() / "bookmarks.json"
+        self.lock_path = self.path.with_name(self.path.name + ".lock")
+        # В конструкторе файл намеренно не читается: закладки нужны только
+        # при выполнении команды, поэтому память под них не тратится.
+
+    @contextlib.contextmanager
+    def _locked(self):
+        """Эксклюзивная блокировка bookmarks.json для нескольких терминалов."""
+        if fcntl is None:
+            yield
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+    # ---------- хранение ----------
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError):
+            # Повреждённый файл не затираем, а откладываем в сторону.
+            try:
+                os.replace(self.path, self.path.with_name(self.path.name + ".bad"))
+            except OSError:
+                pass
+            return []
+        return self._clean(raw)
+
+    @staticmethod
+    def _clean(raw):
+        if not isinstance(raw, list):
+            return []
+        result = []
+        seen = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            url = item.get("url")
+            if not isinstance(url, str) or not url or url in seen:
+                continue
+            title = item.get("title", "")
+            if not isinstance(title, str):
+                title = ""
+            seen.add(url)
+            result.append({"url": url, "title": title.strip()})
+        return result
+
+    def _write(self, entries):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(entries, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, self.path)
+            return True
+        except OSError:
+            # Проблемы с диском не должны ронять браузер.
+            return False
+
+    @staticmethod
+    def _label(entry):
+        title = entry.get("title") or ""
+        return f"{title} — {entry['url']}" if title else entry["url"]
+
+    # ---------- операции ----------
+    def entries(self):
+        """Список закладок с диска (для списка и Tab-дополнения)."""
+        with self._locked():
+            return self._load()
+
+    def add(self, url, title, term):
+        url = (url or "").strip()
+        if not url or not looks_like_url(url):
+            return term.print(
+                "Error: not a valid URL.\n"
+                "Usage: /F BOOKMARK ADD <url> [title]"
+            )
+        url = normalize_url(url)
+        title = " ".join((title or "").split())
+        with self._locked():
+            entries = self._load()
+            for index, entry in enumerate(entries, 1):
+                if entry["url"] == url:
+                    if title and entry["title"] != title:
+                        entry["title"] = title
+                        if not self._write(entries):
+                            return term.print("Error: failed to save bookmarks.")
+                        return term.print(
+                            f"Updated bookmark #{index}: {self._label(entry)}"
+                        )
+                    return term.print(
+                        f"Bookmark already exists (#{index}): {self._label(entry)}"
+                    )
+            if len(entries) >= self.MAX_BOOKMARKS:
+                return term.print(
+                    f"Error: bookmark limit reached ({self.MAX_BOOKMARKS}). "
+                    "Delete some first."
+                )
+            entry = {"url": url, "title": title}
+            entries.append(entry)
+            if not self._write(entries):
+                return term.print("Error: failed to save bookmarks.")
+            index = len(entries)
+        term.print(f"Added bookmark #{index}: {self._label(entry)}")
+
+    def list(self, term):
+        with self._locked():
+            entries = self._load()
+        if not entries:
+            return term.print("No bookmarks.")
+        term.print(f"Bookmarks ({len(entries)}):\n")
+        for index, entry in enumerate(entries, 1):
+            term.print(f"  {index:>3}  {self._label(entry)}")
+
+    def get_url(self, index):
+        with self._locked():
+            entries = self._load()
+        if index < 1 or index > len(entries):
+            return None
+        return entries[index - 1]["url"]
+
+    def delete(self, index, term):
+        with self._locked():
+            entries = self._load()
+            if index < 1 or index > len(entries):
+                return term.print(f"No bookmark #{index}.")
+            entry = entries.pop(index - 1)
+            if not self._write(entries):
+                return term.print("Error: failed to save bookmarks.")
+        term.print(f"Deleted bookmark #{index}: {self._label(entry)}")
+
+    def clear(self, term):
+        with self._locked():
+            if not self._write([]):
+                return term.print("Error: failed to save bookmarks.")
+        term.print("Cleared all bookmarks.")

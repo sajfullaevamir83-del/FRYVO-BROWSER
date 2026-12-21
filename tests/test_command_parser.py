@@ -320,6 +320,64 @@ def test_cmd_zoom_errors(parser, monkeypatch):
     assert "Browser Error: boom" in term.output()
 
 
+def test_bookmark_commands_and_go(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.parse("/f bookmark add example.com Example Site")
+    assert "Added bookmark #1: Example Site — http://example.com" in term.output()
+    p.parse("/fkl")
+    assert "Bookmarks (1):" in term.output()
+    assert "Example Site — http://example.com" in term.output()
+    p.parse("/fka https://ya.ru")
+    assert "Added bookmark #2: https://ya.ru" in term.output()
+
+    # Контекст Tab-дополнения содержит закладки
+    ctx = p.completion_context()
+    assert ctx["bookmarks"] == [
+        {"url": "http://example.com", "title": "Example Site"},
+        {"url": "https://ya.ru", "title": ""},
+    ]
+
+    p.parse("/fkg 1")
+    assert calls[-1] == {
+        "action": "go",
+        "session": "main",
+        "url": "http://example.com",
+        "record": True,
+    }
+
+    term.lines.clear()
+    p.parse("/fkg 99")
+    assert "No bookmark #99." in term.output()
+
+    term.lines.clear()
+    p.parse("/fkd 1")
+    assert "Deleted bookmark #1: Example Site — http://example.com" in term.output()
+
+    p.parse("/f bookmark go abc")
+    assert "Usage: /F BOOKMARK GO <number>" in term.output()
+    p.parse("/f bookmark del abc")
+    assert "Usage: /F BOOKMARK DEL <number>" in term.output()
+    p.parse("/f bookmark add")
+    assert "Usage: /F BOOKMARK ADD <url> [title]" in term.output()
+
+    p.parse("/fkc")
+    assert "Cleared all bookmarks." in term.output()
+    assert p.bookmarks.entries() == []
+
+
+def test_bookmark_add_invalid_url_via_parser(parser):
+    p, term = parser
+    p.parse("/fka not a url")
+    assert "Error: not a valid URL." in term.output()
+
+
 def test_help_mentions_tab_find_and_zoom(parser):
     p, term = parser
     p.parse("/f help")
@@ -331,6 +389,8 @@ def test_help_mentions_tab_find_and_zoom(parser):
     assert "/F FIND CLEAR" in out
     assert "/F ZOOM IN|OUT|RESET|<N>" in out
     assert "zoom" in out
+    assert "/F BOOKMARK[K] ADD[A] <url> [title]" in out
+    assert "/F BOOKMARK[K] GO[G] <number>" in out
 
 
 def test_completion_context(parser):

@@ -39,6 +39,8 @@ def style_of(frags, text):
         ("/f3b", False),
         ("/fg example.com", False),
         ("/fes ddg", False),
+        ("/fka example.com My Page", False),
+        ("/f bookmark list", False),
         ("/f engine set ddg", False),
         ("/fengine set ddg", False),
         ("/fhelp", False),

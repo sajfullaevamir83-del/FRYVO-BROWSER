@@ -34,6 +34,7 @@ from fryvo.core.cmdparse import COMMANDS, GROUPS, FULL_WORDS
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
 
 _FULL_GROUPS = {
+    "bookmark": "bookmark",
     "engine": "engine",
     "history": "history",
     "workspace": "workspace",
@@ -270,6 +271,18 @@ def _complete_argument(name, sub, token, ctx):
     if name in ("go", "open") and sub is None:
         history = _ctx_get(ctx, "history", []) or []
         candidates = [(url, "history") for url in history]
+        return _filter_candidates(candidates, token)
+
+    if name == "bookmark" and sub in ("go", "del"):
+        bookmarks = _ctx_get(ctx, "bookmarks", []) or []
+        candidates = []
+        for index, entry in enumerate(bookmarks, 1):
+            if not isinstance(entry, dict):
+                continue
+            title = entry.get("title") or ""
+            url = entry.get("url") or ""
+            meta = f"{title} — {url}" if title else url
+            candidates.append((str(index), meta))
         return _filter_candidates(candidates, token)
 
     return []

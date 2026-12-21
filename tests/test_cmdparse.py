@@ -74,6 +74,22 @@ def test_full_words():
     assert parse("/fryvo workspace list") == [["workspace", "list"]]
 
 
+def test_bookmark_short_and_full_forms():
+    assert parse("/fka example.com") == [["bookmark", "add", "example.com"]]
+    assert parse("/fka example.com My Page") == [
+        ["bookmark", "add", "example.com", "My", "Page"]
+    ]
+    assert parse("/fkl") == [["bookmark", "list"]]
+    assert parse("/fkg 1") == [["bookmark", "go", "1"]]
+    assert parse("/fkd 2") == [["bookmark", "del", "2"]]
+    assert parse("/fkc") == [["bookmark", "clear"]]
+    assert parse("/f bookmark list") == [["bookmark", "list"]]
+    assert parse("/F BOOKMARK ADD example.com") == [
+        ["BOOKMARK", "ADD", "example.com"]
+    ]
+    assert parse("/f k list") == [["bookmark", "list"]]
+
+
 def test_find_full_word():
     assert parse("/F FIND hello world") == [["FIND", "hello", "world"]]
     assert parse("/f find next") == [["find", "next"]]

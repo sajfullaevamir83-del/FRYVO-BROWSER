@@ -18,6 +18,7 @@ from fryvo import __version__
 from fryvo.core.ipc import send_ipc
 from fryvo.core.search_engines import SearchEngineManager
 from fryvo.core.history_manager import HistoryManager
+from fryvo.core.bookmarks import BookmarkManager
 from fryvo.core.cmdparse import parse as parse_vim, ParseError
 from fryvo.core.profile import ProfileStore
 from fryvo.core.url_detect import looks_like_url, normalize_url
@@ -37,6 +38,7 @@ class CommandParser:
         "F": "FORWARD",
         "R": "RELOAD",
         "E": "ENGINE",
+        "K": "BOOKMARK",
         "Y": "HISTORY",
         "I": "STATUS",  # I = info
         "H": "HELP",
@@ -66,12 +68,21 @@ class CommandParser:
         "D": "DEL",
     }
 
+    BOOKMARK_ALIASES = {
+        "A": "ADD",
+        "L": "LIST",
+        "G": "GO",
+        "D": "DEL",
+        "C": "CLEAR",
+    }
+
     def __init__(self, session_manager, terminal, config=None):
         self.sm = session_manager
         self.term = terminal
         self.config = config
         self.engines = SearchEngineManager(config)
         self.history = HistoryManager(config)
+        self.bookmarks = BookmarkManager()
         self.search_mode = False
         self.user = ProfileStore()
 
@@ -107,12 +118,17 @@ class CommandParser:
                 history = self.history.recent_urls(session)
             except Exception:
                 history = []
+        try:
+            bookmarks = self.bookmarks.entries()
+        except Exception:
+            bookmarks = []
         return {
             "workspaces": workspaces,
             "private": private,
             "engines": list(self.engines.engines),
             "aliases": dict(self.engines.aliases),
             "history": history,
+            "bookmarks": bookmarks,
         }
 
     def parse(self, raw_input):
@@ -174,7 +190,7 @@ class CommandParser:
         cmd_full = cmd_base
         sub_args = args
 
-        if cmd_base in ["SESSION", "ENGINE", "HISTORY"]:
+        if cmd_base in ["SESSION", "ENGINE", "HISTORY", "BOOKMARK"]:
             sub_parts = args.split(" ", 1)
             if sub_parts and sub_parts[0]:
                 sub_cmd = sub_parts[0].upper()
@@ -182,6 +198,7 @@ class CommandParser:
                     "SESSION": self.SESSION_ALIASES,
                     "ENGINE": self.ENGINE_ALIASES,
                     "HISTORY": self.HISTORY_ALIASES,
+                    "BOOKMARK": self.BOOKMARK_ALIASES,
                 }[cmd_base]
                 sub_cmd = alias_table.get(sub_cmd, sub_cmd)
                 sub_args = sub_parts[1] if len(sub_parts) > 1 else ""
@@ -224,6 +241,16 @@ class CommandParser:
             self.cmd_history_clear(sub_args)
         elif cmd_full == "HISTORY_DEL":
             self.cmd_history_del(sub_args)
+        elif cmd_full == "BOOKMARK_ADD":
+            self.cmd_bookmark_add(sub_args)
+        elif cmd_full == "BOOKMARK_LIST":
+            self.bookmarks.list(self.term)
+        elif cmd_full == "BOOKMARK_GO":
+            self.cmd_bookmark_go(sub_args)
+        elif cmd_full == "BOOKMARK_DEL":
+            self.cmd_bookmark_del(sub_args)
+        elif cmd_full == "BOOKMARK_CLEAR":
+            self.bookmarks.clear(self.term)
         elif cmd_full == "PROFILE":
             self.cmd_profile(sub_args)
         elif cmd_full == "STATUS":
@@ -311,6 +338,37 @@ class CommandParser:
         if ws in self.sm.private:
             return self.term.print("Private workspaces keep no history.")
         self.history.delete_entry(ws, int(parts[0]), self.term)
+
+    def cmd_bookmark_add(self, args):
+        args = (args or "").strip()
+        if not args:
+            return self.term.print(
+                "Usage: /F BOOKMARK ADD <url> [title]"
+            )
+        parts = args.split(None, 1)
+        url = parts[0]
+        title = parts[1] if len(parts) > 1 else ""
+        self.bookmarks.add(url, title, self.term)
+
+    def cmd_bookmark_go(self, args):
+        arg = (args or "").strip()
+        if not arg.isdigit():
+            return self.term.print(
+                "Usage: /F BOOKMARK GO <number>  (numbers: /F BOOKMARK LIST)"
+            )
+        index = int(arg)
+        url = self.bookmarks.get_url(index)
+        if url is None:
+            return self.term.print(f"No bookmark #{index}.")
+        self.cmd_go(url)
+
+    def cmd_bookmark_del(self, args):
+        arg = (args or "").strip()
+        if not arg.isdigit():
+            return self.term.print(
+                "Usage: /F BOOKMARK DEL <number>  (numbers: /F BOOKMARK LIST)"
+            )
+        self.bookmarks.delete(int(arg), self.term)
 
     def cmd_logout(self):
         res = send_ipc({"action": "clear_logins"})
@@ -524,6 +582,14 @@ History (kept per workspace, saved to disk)
   /F HISTORY[Y] LIST[L] [ALL]       current workspace history (ALL: every workspace, no limit)
   /F HISTORY[Y] GO[G] <number>      open an entry from the list
   /F HISTORY[Y] DEL[D] <n> [name]   delete one entry (number from the list)\n  /F HISTORY[Y] CLEAR[C] [name|ALL] clear history of a workspace (default: current) or ALL
+
+Bookmarks (numbered list saved on disk, shared by all workspaces)
+  /F BOOKMARK[K] ADD[A] <url> [title]  save a page, e.g. /FKA example.com Example
+  /F BOOKMARK[K] LIST[L]               show bookmarks
+  /F BOOKMARK[K] GO[G] <number>        open a bookmark by number
+  /F BOOKMARK[K] DEL[D] <number>       delete one bookmark
+  /F BOOKMARK[K] CLEAR[C]              delete all bookmarks
+  Bookmarks live only in the CLI (JSON on disk), so they use no browser RAM.
 
 Workspaces (a named browser window with its own page and history)
   /F WORKSPACE[W] CREATE[C] <name>  create a workspace, e.g. /FWC study

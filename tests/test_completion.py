@@ -86,6 +86,32 @@ def test_command_letters_after_prefix():
     assert meta_of(result, "/fhelp") == "help"
 
 
+def test_bookmark_commands_and_arguments():
+    ctx = dict(CTX)
+    ctx["bookmarks"] = [
+        {"url": "https://example.com/a", "title": "Alpha"},
+        {"url": "https://example.com/b", "title": ""},
+    ]
+    items = texts(complete("/fk", 3, ctx))
+    assert "/fk" in items
+    assert "/fkl" in items
+    assert meta_of(complete("/fk", 3, ctx), "/fkl") == "bookmark list"
+    assert "/fka" in items
+    assert "/fkg" in items
+    assert "/fkd" in items
+    assert "/fkc" in items
+    assert texts(complete("/f book", 7, ctx)) == ["bookmark"]
+
+    go = complete("/fkg ", 5, ctx)
+    assert texts(go) == ["1", "2"]
+    assert meta_of(go, "1") == "Alpha — https://example.com/a"
+    assert meta_of(go, "2") == "https://example.com/b"
+    assert texts(complete("/f bookmark del 2", 17, ctx)) == ["2"]
+    assert texts(complete("/fkg 1", 6, ctx)) == ["1"]
+    assert complete("/fkg x", 6, ctx) == []
+    assert complete("/fk list ", 9, ctx) == []
+
+
 def test_command_prefix_filters_and_is_case_insensitive():
     fe_items = texts(complete("/fe", 3, CTX))
     assert set(fe_items) == {

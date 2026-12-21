@@ -34,7 +34,13 @@ from fryvo.core.paths import input_history_path
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
 
 # Полное слово группы -> буква группы в GROUPS
-_FULL_GROUPS = {"engine": "e", "history": "y", "workspace": "w", "session": "w"}
+_FULL_GROUPS = {
+    "bookmark": "k",
+    "engine": "e",
+    "history": "y",
+    "workspace": "w",
+    "session": "w",
+}
 
 HISTORY_FILE = str(input_history_path())
 
