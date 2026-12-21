@@ -715,10 +715,15 @@ def handle_ipc_main_thread(request):
         if "accept_language" in request:
             header = request.get("accept_language") or ""
         elif request.get("lang"):
-            try:
-                header = build_accept_language(normalize_lang(request["lang"]))
-            except ValueError as e:
-                return {"status": "error", "msg": str(e)}
+            lang = request["lang"]
+            if isinstance(lang, str) and lang.strip().lower() in ("auto", "default", "off"):
+                # Прямой IPC-запрос без CLI: сброс на язык системы.
+                header = ""
+            else:
+                try:
+                    header = build_accept_language(normalize_lang(lang))
+                except (ValueError, AttributeError) as e:
+                    return {"status": "error", "msg": str(e)}
         else:
             header = ProfileStore().accept_language() or ""
         _apply_language(header)

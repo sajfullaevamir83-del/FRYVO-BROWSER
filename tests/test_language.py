@@ -182,3 +182,27 @@ def test_daemon_set_language_accepts_lang_code_and_auto(monkeypatch):
     ) == {"status": "ok"}
     assert shared.headers[-1] == ""
     assert private.headers[-1] == ""
+
+
+def test_daemon_set_language_lang_auto_resets_language(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    shared = FakeProfile()
+    private = FakeProfile()
+    monkeypatch.setattr(bm, "_shared_profile", shared)
+    monkeypatch.setattr(bm, "_private_profiles", {private})
+    monkeypatch.setattr(bm, "windows", {})
+
+    assert bm.handle_ipc_main_thread({"action": "set_language", "lang": "ru"}) == {
+        "status": "ok"
+    }
+    assert shared.headers[-1] == "ru,en;q=0.8"
+
+    # Прямой IPC-запрос без CLI: auto/default/off = сброс на язык системы.
+    for value in ("auto", "default", "off", "AUTO"):
+        assert bm.handle_ipc_main_thread(
+            {"action": "set_language", "lang": value}
+        ) == {"status": "ok"}
+        assert shared.headers[-1] == ""
+        assert private.headers[-1] == ""
