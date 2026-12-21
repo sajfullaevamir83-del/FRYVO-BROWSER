@@ -184,6 +184,32 @@ def test_daemon_set_language_accepts_lang_code_and_auto(monkeypatch):
     assert private.headers[-1] == ""
 
 
+def test_daemon_set_language_rejects_non_string_values(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    shared = FakeProfile()
+    monkeypatch.setattr(bm, "_shared_profile", shared)
+    monkeypatch.setattr(bm, "_private_profiles", set())
+    monkeypatch.setattr(bm, "windows", {})
+
+    for request in (
+        {"action": "set_language", "accept_language": 123},
+        {"action": "set_language", "lang": 123},
+    ):
+        res = bm.handle_ipc_main_thread(request)
+        assert res["status"] == "error"
+    assert shared.headers == []
+
+
+def test_daemon_rejects_non_string_session_name(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    res = bm.handle_ipc_main_thread({"action": "reload", "session": 123})
+    assert res == {"status": "error", "msg": "Invalid session name"}
+
+
 def test_daemon_set_language_lang_auto_resets_language(monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from fryvo import browser_manager as bm

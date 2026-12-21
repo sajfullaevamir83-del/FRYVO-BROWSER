@@ -20,6 +20,7 @@ import re
 import json
 import threading
 import logging
+from logging.handlers import RotatingFileHandler
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import (
@@ -60,7 +61,10 @@ def setup_logging():
     path = daemon_log_path()
     try:
         os.makedirs(path.parent, exist_ok=True)
-        handler = logging.FileHandler(path, encoding="utf-8")
+        # Лог не растёт бесконечно: 3 файла по 1 МиБ.
+        handler = RotatingFileHandler(
+            path, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+        )
     except OSError:
         handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
@@ -169,6 +173,32 @@ def _on_download_requested(download):
 def _attach_profile_handlers(profile):
     """Общие обработчики для любого профиля (общего и приватных)."""
     profile.downloadRequested.connect(_on_download_requested)
+    # Экономия памяти: словари проверки орфографии и push-сервис
+    # терминальному браузеру не нужны.
+    for method in ("setSpellCheckEnabled", "setPushServiceEnabled"):
+        setter = getattr(profile, method, None)
+        if setter is not None:
+            try:
+                setter(False)
+            except (RuntimeError, TypeError):
+                pass
+
+
+def _configure_page_settings(settings):
+    """Отключаем ресурсоёмкие возможности, которые не нужны для работы."""
+    attrs = QWebEngineSettings.WebAttribute
+    for name in (
+        "Accelerated2dCanvasEnabled",
+        "WebGLEnabled",
+        "DnsPrefetchEnabled",
+        "HyperlinkAuditingEnabled",
+    ):
+        attr = getattr(attrs, name, None)
+        if attr is not None:
+            try:
+                settings.setAttribute(attr, False)
+            except (RuntimeError, TypeError):
+                pass
 
 
 # ---------- состояние воркспейсов (URL и заголовок) ----------
@@ -206,9 +236,13 @@ def _save_window_state(name, win=None):
     state = _load_workspace_state()
     url = win.current_url() if win is not None else ""
     if win is not None and url and url != "about:blank":
-        state[name] = {"url": url, "title": win.current_title()}
+        entry = {"url": url, "title": win.current_title()}
+        if state.get(name) == entry:
+            return
+        state[name] = entry
     else:
-        state.pop(name, None)
+        if state.pop(name, None) is None:
+            return
     _write_workspace_state(state)
 
 
@@ -363,15 +397,25 @@ class SessionWindow(QMainWindow):
             self.profile = get_shared_profile()
 
         self.page = FryvoPage(self.profile, self)
+        _configure_page_settings(self.page.settings())
         self.page.featurePermissionRequested.connect(
             self._on_feature_permission_requested
         )
         self.page.urlChanged.connect(self._on_url_changed)
         self.page.titleChanged.connect(self._on_title_changed)
         self.page.loadFinished.connect(self._on_load_finished)
+        self.page.renderProcessTerminated.connect(
+            self._on_render_process_terminated
+        )
         # Переход из истории (/F HISTORY GO) не должен создавать дубликат
         # записи в истории - следующий успешный loadFinished пропускаем.
         self._skip_record = False
+        # Переходы Back/Forward тоже не плодят записи в истории.
+        self._traversal_pending = False
+        # Скрытое окно отдаёт память рендерера (LifecycleState.Discarded).
+        self._page_discarded = False
+        # Последняя неудачная загрузка страницы (показывается в /F STATUS).
+        self.last_error = ""
         # Последний запрос поиска по странице (для NEXT/PREV)
         self._find_text = ""
 
@@ -448,22 +492,46 @@ class SessionWindow(QMainWindow):
             return
         _save_window_state(self.name, self)
         url = qurl.toString()
+        if self.page.isLoading() or qurl.scheme() not in ("http", "https"):
+            return
         # Навигация внутри страницы (history.pushState в SPA) не вызывает
         # loadFinished, но urlChanged при этом приходит с isLoading() == False.
-        if (
-            not self._skip_record
-            and not self.page.isLoading()
-            and qurl.scheme() in ("http", "https")
-        ):
+        if self._traversal_pending:
+            self._traversal_pending = False
+            return
+        if not self._skip_record:
             self._record_visit(url)
 
     def _on_title_changed(self, _title):
         if not self.private:
             _save_window_state(self.name, self)
 
+    def _on_render_process_terminated(self, status, exit_code):
+        normal = getattr(
+            QWebEnginePage.RenderProcessTerminationStatus,
+            "NormalTerminationStatus",
+            None,
+        )
+        if status == normal and exit_code == 0:
+            # Штатное завершение процесса при выходе - не ошибка страницы.
+            return
+        self.last_error = self.current_url()
+        log.error(
+            "Renderer terminated for %s: %s (code %s)",
+            self.name,
+            status,
+            exit_code,
+        )
+
     def _on_load_finished(self, ok):
-        skip = self._skip_record
+        skip = self._skip_record or self._traversal_pending
         self._skip_record = False
+        self._traversal_pending = False
+        if ok:
+            self.last_error = ""
+        else:
+            self.last_error = self.current_url()
+            log.warning("Load failed: %s", self.last_error)
         if self.private:
             return
         _save_window_state(self.name, self)
@@ -472,6 +540,8 @@ class SessionWindow(QMainWindow):
 
     def navigate(self, url, record=True):
         self._skip_record = not record
+        self._traversal_pending = False
+        self.last_error = ""
         self._find_text = ""
         self.page.setUrl(_url_to_qurl(url))
         self._grab_focus()
@@ -499,10 +569,12 @@ class SessionWindow(QMainWindow):
 
     def back(self):
         if self.page.history().canGoBack():
+            self._traversal_pending = True
             self.page.triggerAction(QWebEnginePage.WebAction.Back)
 
     def forward(self):
         if self.page.history().canGoForward():
+            self._traversal_pending = True
             self.page.triggerAction(QWebEnginePage.WebAction.Forward)
 
     def reload(self):
@@ -544,10 +616,39 @@ class SessionWindow(QMainWindow):
         self._find_text = ""
         return _find_on_page(self.page, "")
 
+    def _discard_page(self):
+        """Скрытое окно отдаёт память рендерера.
+
+        QtWebEngine умеет выгрузить страницу (LifecycleState.Discarded);
+        при следующем показе окна она автоматически восстанавливается.
+        """
+        if self._page_discarded:
+            return
+        states = getattr(QWebEnginePage, "LifecycleState", None)
+        if states is None:
+            return
+        try:
+            self.page.setLifecycleState(states.Discarded)
+            self._page_discarded = True
+        except (RuntimeError, TypeError):
+            pass
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._page_discarded:
+            self._page_discarded = False
+            try:
+                self.page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
+            except (RuntimeError, TypeError):
+                pass
+
     def closeEvent(self, event):
         # Hide instead of destroying to preserve state if user clicks 'X'
         event.ignore()
         self.hide()
+        # hide() ещё не обработан до возврата в цикл событий, а Discarded
+        # разрешён только для невидимой страницы.
+        QTimer.singleShot(0, self._discard_page)
 
 
 app = QApplication(sys.argv)
@@ -583,10 +684,9 @@ def handle_ipc_main_thread(request):
 
     if action != "ping":
         log.info("IPC action=%s session=%s", action, session)
-
-    if action != "ping" and not _NAME_RE.match(session):
-        log.warning("Rejected invalid session name: %r", session)
-        return {"status": "error", "msg": "Invalid session name"}
+        if not isinstance(session, str) or not _NAME_RE.match(session):
+            log.warning("Rejected invalid session name: %r", session)
+            return {"status": "error", "msg": "Invalid session name"}
 
     if action == "ping":
         return {"status": "ok"}
@@ -694,6 +794,7 @@ def handle_ipc_main_thread(request):
                     "url": url,
                     "title": win.current_title(),
                     "zoom": win.zoom_percent(),
+                    "error": getattr(win, "last_error", ""),
                 }
             )
             seen.add(name)
@@ -708,15 +809,20 @@ def handle_ipc_main_thread(request):
                     "url": saved.get("url", "New Tab"),
                     "title": saved.get("title", ""),
                     "zoom": 100,
+                    "error": "",
                 }
             )
         return {"status": "ok", "sessions": info}
     elif action == "set_language":
         if "accept_language" in request:
             header = request.get("accept_language") or ""
+            if not isinstance(header, str):
+                return {"status": "error", "msg": "accept_language must be a string"}
         elif request.get("lang"):
             lang = request["lang"]
-            if isinstance(lang, str) and lang.strip().lower() in ("auto", "default", "off"):
+            if not isinstance(lang, str):
+                return {"status": "error", "msg": "lang must be a string"}
+            if lang.strip().lower() in ("auto", "default", "off"):
                 # Прямой IPC-запрос без CLI: сброс на язык системы.
                 header = ""
             else:

@@ -150,6 +150,28 @@ def test_status_shows_title_and_url(parser, monkeypatch):
     assert "Zoom:      125%" in out
 
 
+def test_status_shows_load_error(parser, monkeypatch):
+    p, term = parser
+
+    def fake_send(request, timeout=2.0):
+        return {
+            "status": "ok",
+            "sessions": [
+                {
+                    "name": "main",
+                    "url": "https://bad.example",
+                    "title": "",
+                    "zoom": 100,
+                    "error": "https://bad.example",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.cmd_status()
+    assert "Error:     failed to load https://bad.example" in term.output()
+
+
 def test_parse_dispatches_vim_chain(parser, monkeypatch):
     p, term = parser
     calls = []

@@ -442,6 +442,7 @@ class CommandParser:
         url = "(unknown)"
         title = ""
         zoom = 100
+        error = ""
 
         res = send_ipc({"action": "get_sessions_info"})
         if res.get("status") == "ok":
@@ -450,12 +451,13 @@ class CommandParser:
                     url = s.get("url", "(unknown)")
                     title = s.get("title", "")
                     zoom = s.get("zoom", 100)
+                    error = s.get("error", "")
                     break
         else:
             url = f"(error: {res.get('msg')})"
 
         label = f"{active} (private)" if self.sm.is_private(active) else active
-        self.term.print(
+        text = (
             "FRYVO STATUS\n\n"
             f"  Workspace: {label}\n"
             f"  Title:     {title or '(no title)'}\n"
@@ -463,6 +465,9 @@ class CommandParser:
             f"  Engine:    {self.engines.current}\n"
             f"  Zoom:      {zoom}%"
         )
+        if error:
+            text += f"\n  Error:     failed to load {error}"
+        self.term.print(text)
 
     def cmd_help(self):
         # Справка печатается уже раскрашенной, без автоподсветки
@@ -512,8 +517,8 @@ Zoom
 Search engines
   /F ENGINE[E] LIST[L]              show engines
   /F ENGINE[E] SET[S] <name>        choose the default engine, e.g. /FES ddg
-  /F ENGINE[E] ADD[A] <name> <url>  add an engine; url must contain {q}
-  /F ENGINE[E] DEL[D] <name>        remove an engine
+  /F ENGINE[E] ADD[A] <name> <url>  add or override an engine; url must contain {q}
+  /F ENGINE[E] DEL[D] <name>        remove an engine (including a preset)
 
 History (kept per workspace, saved to disk)
   /F HISTORY[Y] LIST[L] [ALL]       current workspace history (ALL: every workspace, no limit)

@@ -47,6 +47,19 @@ except ImportError:
     pass
 
 
+# Флаги Chromium для демона: программный рендеринг (стабильность на
+# гибридной графике) и минимум лишнего расхода ОЗУ - один процесс рендера
+# на все вкладки-воркспейсы, без фоновых сервисов, с ограничением кучи JS.
+CHROMIUM_FLAGS = (
+    "--disable-gpu --disable-gpu-compositing --disable-software-rasterizer "
+    "--renderer-process-limit=1 --process-per-site "
+    "--disable-features=SitePerProcess,Translate,MediaRouter,OptimizationHints "
+    "--disable-background-networking --disable-component-update --disable-sync "
+    "--disable-default-apps --disable-extensions "
+    "--js-flags=--max-old-space-size=256"
+)
+
+
 def ensure_browser_manager():
     if os.path.exists(SOCK_PATH):
         try:
@@ -67,9 +80,7 @@ def ensure_browser_manager():
     # отключаем GPU-ускорение и переходим на программный (software)
     # рендеринг - медленнее, зато стабильно и клики работают.
     env = os.environ.copy()
-    env["QTWEBENGINE_CHROMIUM_FLAGS"] = (
-        "--disable-gpu --disable-gpu-compositing --disable-software-rasterizer"
-    )
+    env["QTWEBENGINE_CHROMIUM_FLAGS"] = CHROMIUM_FLAGS
     env["LIBGL_ALWAYS_SOFTWARE"] = "1"
 
     # Daemonize the browser manager
@@ -166,8 +177,9 @@ def main():
                 continue
             parser.parse(cmd)
         except KeyboardInterrupt:
-            term.print("\nUse /F EXIT to close cleanly.")
-            send_ipc({"action": "exit"})
+            # Выходим только из CLI: демон и открытые окна продолжают жить
+            # (общий для всех терминалов; закрыть всё - /F EXIT).
+            term.print("\nUse /F EXIT to close FRYVO.")
             break
 
 
