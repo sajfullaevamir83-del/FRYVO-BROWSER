@@ -80,7 +80,7 @@ class SearchEngineManager:
             # Битый конфиг не должен оставить браузер без движка поиска.
             self.engines = dict(self.PRESETS)
         saved_current = eng_cfg.get("current")
-        if saved_current in self.engines:
+        if isinstance(saved_current, str) and saved_current in self.engines:
             self.current = saved_current
         elif "google" in self.engines:
             self.current = "google"
@@ -135,7 +135,7 @@ class SearchEngineManager:
         term.print(f"Default search engine set to: {key}")
 
     def add_engine(self, args, term):
-        parts = args.split(" ", 1)
+        parts = args.split(None, 1)
         if len(parts) < 2 or not parts[0]:
             return term.print(
                 "Usage: /F ENGINE ADD <name> <url_template>\n"

@@ -39,12 +39,23 @@ class SessionManager:
 
         # main больше не обязателен: его, как и любое пространство, можно
         # закрыть. Если пространств нет совсем, заводим main заново.
-        self.sessions = [s for s in (saved_sessions or []) if isinstance(s, str)] or ["main"]
+        sessions = []
+        if isinstance(saved_sessions, list):
+            for name in saved_sessions:
+                if (
+                    isinstance(name, str)
+                    and _NAME_RE.match(name)
+                    and name not in sessions
+                ):
+                    sessions.append(name)
+        self.sessions = sessions or ["main"]
 
-        if saved_active in self.sessions:
+        if isinstance(saved_active, str) and saved_active in self.sessions:
             self.active_session = saved_active
         else:
-            self.active_session = "main"
+            # Активное пространство обязано существовать в списке: иначе
+            # /fg открыл бы окно с именем, которого нет в конфиге.
+            self.active_session = self.sessions[0]
 
         # Последнее обычное (не приватное) пространство: в него возвращаемся
         # при закрытии приватного и его же запоминаем в конфиге.
@@ -68,7 +79,11 @@ class SessionManager:
         disk = []
         if isinstance(saved, list):
             for name in saved:
-                if isinstance(name, str) and name not in disk:
+                if (
+                    isinstance(name, str)
+                    and _NAME_RE.match(name)
+                    and name not in disk
+                ):
                     disk.append(name)
 
         merged = list(disk)
@@ -162,7 +177,11 @@ class SessionManager:
             if name not in self.sessions:
                 return term.print(f"Error: Workspace '{name}' not found.")
 
-            res = send_ipc({"action": "use_session", "session": name})
+            res = send_ipc({
+                "action": "use_session",
+                "session": name,
+                "private": name in self.private,
+            })
             if res.get("status") == "ok":
                 self.active_session = name
                 if name not in self.private:
@@ -219,7 +238,11 @@ class SessionManager:
             if was_active:
                 target = self._pick_next(name)
                 if target is not None:
-                    res = send_ipc({"action": "use_session", "session": target})
+                    res = send_ipc({
+                        "action": "use_session",
+                        "session": target,
+                        "private": target in self.private,
+                    })
                     if res.get("status") != "ok":
                         return term.print(f"IPC Error: {res.get('msg')}")
 

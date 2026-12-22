@@ -137,3 +137,13 @@ def test_current_falls_back_when_saved_engine_is_gone(tmp_path):
     manager = SearchEngineManager(ConfigStore(str(path)))
     assert manager.current == "startpage"
     assert manager.build_url("x") == "https://s.example/?q=x"
+
+
+def test_corrupted_current_type_does_not_crash(tmp_path):
+    path = tmp_path / "config.json"
+    config = ConfigStore(str(path))
+    config.data["engines"] = {"current": ["not", "a", "string"]}
+    config.save()
+
+    manager = SearchEngineManager(ConfigStore(str(path)))
+    assert manager.current == "google"

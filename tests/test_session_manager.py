@@ -240,11 +240,26 @@ def test_restart_restores_sessions_and_active(config, fake_ipc):
     assert restarted.active_session == "work"
 
 
-def test_saved_active_missing_falls_back_to_main(config, fake_ipc):
+def test_saved_active_missing_falls_back_to_first_session(config, fake_ipc):
     config.data["sessions"] = ["a", "b"]
     config.data["active_session"] = "gone"
     sm = SessionManager(config)
+    assert sm.active_session == "a"
+    assert config.data["active_session"] == "a"
+
+
+def test_invalid_saved_sessions_are_ignored(config, fake_ipc):
+    config.data["sessions"] = "not-a-list"
+    config.data["active_session"] = "main"
+    sm = SessionManager(config)
+    assert sm.sessions == ["main"]
     assert sm.active_session == "main"
+
+    config.data["sessions"] = ["a", "../evil", "a", 42, "", "b"]
+    config.data["active_session"] = ["unhashable"]
+    sm = SessionManager(config)
+    assert sm.sessions == ["a", "b"]
+    assert sm.active_session == "a"
 
 
 def test_two_instances_do_not_lose_each_others_workspaces(tmp_path, fake_ipc):

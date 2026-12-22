@@ -97,15 +97,19 @@ class BookmarkManager:
         return result
 
     def _write(self, entries):
+        tmp = self.path.with_name(self.path.name + ".tmp")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            tmp = self.path.with_name(self.path.name + ".tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(entries, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self.path)
             return True
         except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
             # Проблемы с диском не должны ронять браузер.
             return False
 
@@ -216,10 +220,19 @@ class BookmarkManager:
             return term.print("Usage: /F BOOKMARK EXPORT [file]")
         with self._locked():
             entries = self._load()
+        tmp = path + ".tmp"
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            # Файл содержит личные ссылки: только для владельца и с
+            # атомарной заменой, чтобы обрыв записи не портил экспорт.
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(entries, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, path)
         except OSError as e:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
             return term.print(f"Error: failed to write {path}: {e}")
         term.print(f"Exported {len(entries)} bookmark(s) to {path}")
 

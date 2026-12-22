@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+import math
 import os
 
 from fryvo import __version__
@@ -309,6 +310,7 @@ class CommandParser:
             "session": self.sm.active_session,
             "url": args,
             "record": record,
+            "private": self.sm.is_private(self.sm.active_session),
         })
         if res.get("status") == "ok":
             self.term.print("Opening browser window...")
@@ -484,7 +486,7 @@ class CommandParser:
                 percent = float(value)
             except ValueError:
                 percent = None
-            if percent is None or not (percent > 0):
+            if percent is None or not math.isfinite(percent) or percent <= 0:
                 return self.term.print(
                     "Usage: /F ZOOM IN|OUT|RESET|<percent>  (e.g. /F ZOOM 150)"
                 )
@@ -727,7 +729,8 @@ DOWNLOADS
   How it works: the daemon records every download into downloads.json
   with its URL and final state (done, cancelled, interrupted); the list
   shows the file size while the file is on disk and marks missing files.
-  The last 500 entries are kept.
+  The last 500 entries are kept. Downloads made in private workspaces are
+  saved to disk but not added to this list.
 
 WORKSPACES
   A named browser window with its own page and history.

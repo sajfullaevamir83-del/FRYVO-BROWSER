@@ -193,6 +193,27 @@ def test_clean_ignores_bad_shapes(tmp_path):
     assert entries[2]["ts"] is None
 
 
+def test_list_survives_absurd_timestamps(tmp_path):
+    path = tmp_path / "downloads.json"
+    path.write_text(
+        json.dumps(
+            [
+                {"url": "https://a.example", "file": "/tmp/a.zip",
+                 "state": "completed", "ts": 1e300},
+                {"url": "https://b.example", "file": "/tmp/b.zip",
+                 "state": "completed", "ts": float("nan")},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    mgr, term = make(tmp_path)
+    mgr.path = path
+    mgr.list(term)
+    out = term.output()
+    assert "a.zip" in out and "b.zip" in out
+    assert "1970" not in out
+
+
 def test_file_permissions(tmp_path):
     sub = tmp_path / "nested"
     mgr = DownloadManager(str(sub / "downloads.json"))

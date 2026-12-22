@@ -94,15 +94,21 @@ class ConfigStore:
             self._write()
 
     def _write(self):
+        tmp_path = self.path + ".tmp"
         try:
-            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-            tmp_path = self.path + ".tmp"
-            with open(tmp_path, "w", encoding="utf-8") as f:
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True, mode=0o700)
+            # Настройки пользователя (имена пространств, движки) - 0600.
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, indent=2, ensure_ascii=False)
             # Атомарная замена - если что-то оборвётся посреди записи
             # (крэш, отключение питания), старый конфиг не побьётся.
             os.replace(tmp_path, self.path)
         except OSError:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
             # Не роняем браузер из-за проблем с диском/правами -
             # в худшем случае просто не сохранится текущее состояние.
             pass

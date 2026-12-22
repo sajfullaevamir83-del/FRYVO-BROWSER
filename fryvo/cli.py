@@ -34,7 +34,14 @@ try:
     import readline
 
     _HISTORY_FILE = str(readline_history_path())
-    os.makedirs(os.path.dirname(_HISTORY_FILE), exist_ok=True)
+    os.makedirs(os.path.dirname(_HISTORY_FILE), exist_ok=True, mode=0o700)
+    try:
+        # История команд может содержать личные запросы и URL: файл 0600.
+        fd = os.open(_HISTORY_FILE, os.O_WRONLY | os.O_CREAT, 0o600)
+        os.close(fd)
+        os.chmod(_HISTORY_FILE, 0o600)
+    except OSError:
+        pass
     try:
         readline.read_history_file(_HISTORY_FILE)
     except FileNotFoundError:

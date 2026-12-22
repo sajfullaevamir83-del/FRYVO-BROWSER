@@ -18,6 +18,7 @@ import sys
 import os
 import re
 import json
+import math
 import threading
 import logging
 from logging.handlers import RotatingFileHandler
@@ -61,11 +62,15 @@ def setup_logging():
     поэтому без файла падения QtWebEngine и ошибки IPC остаются невидимыми."""
     path = daemon_log_path()
     try:
-        os.makedirs(path.parent, exist_ok=True)
+        os.makedirs(path.parent, exist_ok=True, mode=0o700)
         # Лог не растёт бесконечно: 3 файла по 1 МиБ.
         handler = RotatingFileHandler(
             path, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
         )
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     except OSError:
         handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
@@ -146,27 +151,38 @@ def _update_download_state(path, state):
         log.exception("Failed to update download state: %s", path)
 
 
-def _on_download_state_changed(download, target, state):
+def _on_download_state_changed(download, target, state, record=True):
     states = QWebEngineDownloadRequest.DownloadState
     if state == states.DownloadCompleted:
-        _update_download_state(target, "completed")
-        log.info("Download finished: %s", target)
+        if record:
+            _update_download_state(target, "completed")
+            log.info("Download finished: %s", target)
+        else:
+            log.info("Private download finished")
     elif state == states.DownloadCancelled:
-        _update_download_state(target, "cancelled")
-        log.info("Download cancelled: %s", target)
+        if record:
+            _update_download_state(target, "cancelled")
+            log.info("Download cancelled: %s", target)
+        else:
+            log.info("Private download cancelled")
     elif state == states.DownloadInterrupted:
-        _update_download_state(target, "interrupted")
-        log.error(
-            "Download interrupted: %s (%s)",
-            target,
-            download.interruptReasonString(),
-        )
+        if record:
+            _update_download_state(target, "interrupted")
+            log.error(
+                "Download interrupted: %s (%s)",
+                target,
+                download.interruptReasonString(),
+            )
+        else:
+            log.error("Private download interrupted")
 
 
-def _on_download_requested(download):
+def _on_download_requested(download, record=True):
     """Автоматически сохраняем скачиваемый файл в папку загрузок.
 
     Без обработчика downloadRequested файлы молча не скачиваются.
+    record=False у приватных пространств: файл сохраняется, но в общий
+    список /FDL не попадает.
     """
     try:
         directory = _downloads_dir()
@@ -174,16 +190,23 @@ def _on_download_requested(download):
         download.setDownloadDirectory(directory)
         download.setDownloadFileName(os.path.basename(target))
         download.stateChanged.connect(
-            lambda state, d=download, t=target: _on_download_state_changed(d, t, state)
+            lambda state, d=download, t=target, r=record: _on_download_state_changed(
+                d, t, state, r
+            )
         )
         download.accept()
-        log.info(
-            "Download started: %s (%s)",
-            target,
-            download.url().toString(),
-        )
-        # Список скачанных файлов (/FDL) ведётся отдельно от лога.
-        _record_download(download.url().toString(), target)
+        if record:
+            log.info(
+                "Download started: %s (%s)",
+                target,
+                download.url().toString(),
+            )
+        else:
+            # Приватное пространство: URL не должен оседать в daemon.log.
+            log.info("Download started: %s", target)
+        if record:
+            # Список скачанных файлов (/FDL) ведётся отдельно от лога.
+            _record_download(download.url().toString(), target)
     except Exception:
         log.exception("Failed to start download")
         try:
@@ -192,9 +215,13 @@ def _on_download_requested(download):
             pass
 
 
-def _attach_profile_handlers(profile):
+def _attach_profile_handlers(profile, record_downloads=True):
     """Общие обработчики для любого профиля (общего и приватных)."""
-    profile.downloadRequested.connect(_on_download_requested)
+    profile.downloadRequested.connect(
+        lambda download, record=record_downloads: _on_download_requested(
+            download, record
+        )
+    )
     # Экономия памяти: словари проверки орфографии и push-сервис
     # терминальному браузеру не нужны.
     for method in ("setSpellCheckEnabled", "setPushServiceEnabled"):
@@ -226,7 +253,7 @@ def _configure_page_settings(settings):
 # ---------- состояние воркспейсов (URL и заголовок) ----------
 
 def _load_workspace_state():
-    """Последние URL/заголовки воркспейсов с прошлого запуска."""
+    """Последние URL/заголовки/масштаб/звук воркспейсов с прошлого запуска."""
     try:
         with open(workspaces_state_path(), encoding="utf-8") as f:
             data = json.load(f)
@@ -234,22 +261,49 @@ def _load_workspace_state():
         return {}
     if not isinstance(data, dict):
         return {}
-    return {
-        name: value
-        for name, value in data.items()
-        if isinstance(value, dict) and isinstance(value.get("url"), str)
-    }
+    result = {}
+    for name, value in data.items():
+        if not isinstance(name, str) or not _NAME_RE.match(name):
+            continue
+        if not isinstance(value, dict):
+            continue
+        url = value.get("url")
+        if not isinstance(url, str):
+            continue
+        title = value.get("title")
+        zoom = value.get("zoom", 100)
+        if isinstance(zoom, bool) or not isinstance(zoom, (int, float)):
+            zoom = 100
+        else:
+            try:
+                if not math.isfinite(zoom) or zoom <= 0:
+                    zoom = 100
+            except OverflowError:
+                zoom = 100
+        result[name] = {
+            "url": url,
+            "title": title if isinstance(title, str) else "",
+            "zoom": zoom,
+            "muted": value.get("muted") is True,
+        }
+    return result
 
 
 def _write_workspace_state(state):
     path = workspaces_state_path()
+    tmp = path.with_name(path.name + ".tmp")
     try:
-        os.makedirs(path.parent, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
+        os.makedirs(path.parent, exist_ok=True, mode=0o700)
+        # Файл содержит последние URL и заголовки - только для владельца.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
         os.replace(tmp, path)
     except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         log.warning("Failed to save workspace state", exc_info=True)
 
 
@@ -425,7 +479,9 @@ class SessionWindow(QMainWindow):
             # (логины) тут не используется; язык страниц применяется.
             self.profile = QWebEngineProfile()
             _private_profiles.add(self.profile)
-            _attach_profile_handlers(self.profile)
+            # Приватное пространство не оставляет следов: скачанный файл
+            # сохраняется в папку загрузок, но в общий /FDL не пишется.
+            _attach_profile_handlers(self.profile, record_downloads=False)
             lang_header = ProfileStore().accept_language()
             if lang_header:
                 self.profile.setHttpAcceptLanguage(lang_header)
@@ -504,11 +560,18 @@ class SessionWindow(QMainWindow):
         В терминальном интерфейсе негде показать диалог подтверждения,
         поэтому по умолчанию всё отклоняем и пишем запрос в daemon.log.
         """
-        log.info(
-            "Permission denied: %s requested by %s",
-            getattr(feature, "name", feature),
-            origin.toString(),
-        )
+        if self.private:
+            # Не пишем origin приватной страницы в общий лог.
+            log.info(
+                "Permission denied: %s",
+                getattr(feature, "name", feature),
+            )
+        else:
+            log.info(
+                "Permission denied: %s requested by %s",
+                getattr(feature, "name", feature),
+                origin.toString(),
+            )
         self.page.setFeaturePermission(
             origin,
             feature,
@@ -574,7 +637,10 @@ class SessionWindow(QMainWindow):
             self.last_error = ""
         else:
             self.last_error = self.current_url()
-            log.warning("Load failed: %s", self.last_error)
+            if self.private:
+                log.warning("Load failed in private workspace %s", self.name)
+            else:
+                log.warning("Load failed: %s", self.last_error)
         if self.private:
             return
         _save_window_state(self.name, self)
@@ -664,6 +730,8 @@ class SessionWindow(QMainWindow):
         try:
             factor = float(factor)
         except (TypeError, ValueError):
+            factor = 1.0
+        if not math.isfinite(factor):
             factor = 1.0
         factor = max(self.ZOOM_MIN, min(self.ZOOM_MAX, factor))
         self.view.setZoomFactor(factor)
@@ -791,15 +859,39 @@ def handle_ipc_main_thread(request):
     if action == "ping":
         return {"status": "ok"}
     elif action == "create_session":
-        create_window(session, private=bool(request.get("private")))
+        private = request.get("private", False)
+        if not isinstance(private, bool):
+            return {"status": "error", "msg": "private must be a boolean"}
+        if session in windows and windows[session].private != private:
+            return {
+                "status": "error",
+                "msg": "Workspace already exists with a different privacy mode",
+            }
+        create_window(session, private=private)
         return {"status": "ok"}
     elif action == "use_session":
         # После перезапуска окон нет, а имена сохранены в конфиге CLI -
         # поэтому окно создаётся при переключении, если его ещё нет.
-        create_window(session)._grab_focus()
+        private = request.get("private", False)
+        if not isinstance(private, bool):
+            return {"status": "error", "msg": "private must be a boolean"}
+        if session in windows and windows[session].private != private:
+            return {
+                "status": "error",
+                "msg": "Workspace already exists with a different privacy mode",
+            }
+        create_window(session, private=private)._grab_focus()
         return {"status": "ok"}
     elif action == "go":
-        win = create_window(session, restore=False)
+        private = request.get("private", False)
+        if not isinstance(private, bool):
+            return {"status": "error", "msg": "private must be a boolean"}
+        if session in windows and windows[session].private != private:
+            return {
+                "status": "error",
+                "msg": "Workspace already exists with a different privacy mode",
+            }
+        win = create_window(session, private=private, restore=False)
         win.navigate(
             request.get("url", "about:blank"),
             record=bool(request.get("record", True)),

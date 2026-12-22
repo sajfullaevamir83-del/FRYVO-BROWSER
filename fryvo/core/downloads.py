@@ -20,10 +20,12 @@
 отмене или обрыве; CLI читает файл только для команды /F DOWNLOAD LIST.
 Файл лежит рядом с историей (~/.local/share/fryvo/profiles/default/
 downloads.json) в формате [{"url": ..., "file": ..., "state": ...,
-"ts": ...}] и, как история, защищён flock: писать могут и демон, и CLI.
+"ts": ...}] и, как история, защищён flock: демон пишет, CLI читает под
+той же блокировкой.
 """
 import contextlib
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -56,11 +58,16 @@ def _short_path(path):
 
 
 def _fmt_time(ts):
-    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts <= 0:
+    if (
+        not isinstance(ts, (int, float))
+        or isinstance(ts, bool)
+        or not math.isfinite(ts)
+        or ts <= 0
+    ):
         return "--"
     try:
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
-    except (ValueError, OSError):
+    except (ValueError, OSError, OverflowError):
         return "--"
 
 
@@ -143,15 +150,19 @@ class DownloadManager:
         return result
 
     def _write(self, entries):
+        tmp = self.path.with_name(self.path.name + ".tmp")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            tmp = self.path.with_name(self.path.name + ".tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(entries, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self.path)
             return True
         except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
             # Проблемы с диском не должны ронять браузер.
             return False
 

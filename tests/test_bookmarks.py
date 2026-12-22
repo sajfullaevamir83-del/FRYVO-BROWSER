@@ -166,6 +166,8 @@ def test_export_writes_native_json(tmp_path):
         {"url": "http://example.com", "title": "Example"},
         {"url": "https://ya.ru", "title": ""},
     ]
+    assert (os.stat(out).st_mode & 0o777) == 0o600
+    assert not (tmp_path / "out.json.tmp").exists()
 
 
 def test_export_empty_list_still_writes_file(tmp_path):

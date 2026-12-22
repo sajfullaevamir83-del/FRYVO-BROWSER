@@ -15,6 +15,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import json
+import os
 
 from fryvo.core.config import ConfigStore
 
@@ -53,6 +54,7 @@ def test_save_creates_dirs_and_roundtrips_unicode(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8"))["sessions"] == ["main", "учёба"]
     assert not (tmp_path / "a" / "b" / "config.json.tmp").exists()
     assert ConfigStore(str(path)).data["sessions"] == ["main", "учёба"]
+    assert (os.stat(path).st_mode & 0o777) == 0o600
 
 
 def test_save_failure_does_not_raise(tmp_path):

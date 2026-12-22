@@ -211,7 +211,11 @@ def create_reader(is_search, completion_ctx=None, **session_kwargs):
                 )
 
     try:
-        os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True)
+        os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True, mode=0o700)
+        # История ввода может содержать личные запросы и URL: файл 0600.
+        fd = os.open(HISTORY_FILE, os.O_WRONLY | os.O_CREAT, 0o600)
+        os.close(fd)
+        os.chmod(HISTORY_FILE, 0o600)
         session = PromptSession(
             history=FileHistory(HISTORY_FILE),
             auto_suggest=AutoSuggestFromHistory(),

@@ -74,6 +74,7 @@ def test_cmd_go_tells_daemon_whether_to_record(parser, monkeypatch):
         "session": "main",
         "url": "https://example.com",
         "record": True,
+        "private": False,
     }
     assert "Opening browser window" in term.output()
 
@@ -487,6 +488,12 @@ def test_cmd_zoom_errors(parser, monkeypatch):
     assert "Usage: /F ZOOM" in term.output()
     p.parse("/F ZOOM abc")
     assert "Usage: /F ZOOM" in term.output()
+    term.lines.clear()
+    p.parse("/F ZOOM inf")
+    assert "Usage: /F ZOOM" in term.output()
+    term.lines.clear()
+    p.parse("/F ZOOM nan")
+    assert "Usage: /F ZOOM" in term.output()
     assert calls == []
 
     p.parse("/F ZOOM IN")
@@ -524,6 +531,7 @@ def test_bookmark_commands_and_go(parser, monkeypatch):
         "session": "main",
         "url": "http://example.com",
         "record": True,
+        "private": False,
     }
 
     term.lines.clear()
