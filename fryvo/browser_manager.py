@@ -29,11 +29,15 @@ from PyQt6.QtWebEngineCore import (
     QWebEnginePage,
     QWebEngineSettings,
     QWebEngineDownloadRequest,
+    QWebEngineUrlRequestInterceptor,
+    QWebEngineUrlRequestInfo,
 )
 from PyQt6.QtGui import QKeySequence, QShortcut
 from fryvo.core.profile import ProfileStore, build_accept_language, normalize_lang
 from fryvo.core.history_manager import HistoryManager
 from fryvo.core.downloads import DownloadManager
+from fryvo.core.adblock import AdBlockController, enabled_from_config
+from fryvo.core.config import ConfigStore
 from fryvo.core.url_detect import normalize_url
 from PyQt6.QtCore import (
     QUrl,
@@ -95,9 +99,38 @@ QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
 _shared_profile = None
 
+# Блокировщик рекламы: один контроллер на все профили. Включённость
+# подтягивается из config.json в main(); по умолчанию реклама блокируется.
+adblock = AdBlockController()
+_adblock_interceptor = None
+
 # Профили приватных пространств. Держим ссылки, пока жива страница:
 # в Qt профиль нельзя удалять раньше страницы.
 _private_profiles = set()
+
+
+class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
+    """Перехватчик запросов QtWebEngine: block() для рекламы и трекеров."""
+
+    def interceptRequest(self, info):
+        try:
+            # Не блокируем сам переход по адресу: пользователь должен
+            # иметь возможность открыть сайт, даже если он в списке.
+            if info.resourceType() == QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame:
+                return
+            if adblock.should_block(info.requestUrl().toString()):
+                info.block(True)
+        except Exception:
+            # Сетевой поток не должен падать из-за одной ошибки.
+            log.exception("Ad block interceptor failed")
+
+
+def _install_adblock(profile):
+    """Повесить общий перехватчик на профиль (общий или приватный)."""
+    global _adblock_interceptor
+    if _adblock_interceptor is None:
+        _adblock_interceptor = AdBlockInterceptor()
+    profile.setUrlRequestInterceptor(_adblock_interceptor)
 
 
 def _release_private_profile(profile):
@@ -400,6 +433,7 @@ def get_shared_profile():
     profile.setCachePath(path)
     profile.setPersistentStoragePath(path)
     _attach_profile_handlers(profile)
+    _install_adblock(profile)
     _shared_profile = profile
     return profile
 
@@ -482,6 +516,7 @@ class SessionWindow(QMainWindow):
             # Приватное пространство не оставляет следов: скачанный файл
             # сохраняется в папку загрузок, но в общий /FDL не пишется.
             _attach_profile_handlers(self.profile, record_downloads=False)
+            _install_adblock(self.profile)
             lang_header = ProfileStore().accept_language()
             if lang_header:
                 self.profile.setHttpAcceptLanguage(lang_header)
@@ -1006,6 +1041,19 @@ def handle_ipc_main_thread(request):
             del windows[session]
         _forget_window_state(session)
         return {"status": "ok"}
+    elif action == "adblock":
+        enabled = request.get("enabled")
+        if not isinstance(enabled, bool):
+            return {"status": "error", "msg": "enabled must be a boolean"}
+        adblock.set_enabled(enabled)
+        log.info("Ad block enabled=%s", enabled)
+        return {"status": "ok", **adblock.status()}
+    elif action == "adblock_status":
+        return {"status": "ok", **adblock.status()}
+    elif action == "adblock_reload":
+        status = adblock.reload_rules()
+        log.info("Ad block rules reloaded: %s", status.get("rules"))
+        return {"status": "ok", **status}
     elif action == "get_sessions_info":
         info = []
         seen = set()
@@ -1049,7 +1097,7 @@ def handle_ipc_main_thread(request):
                     "error": "",
                 }
             )
-        return {"status": "ok", "sessions": info}
+        return {"status": "ok", "sessions": info, "adblock": adblock.status()}
     elif action == "set_language":
         if "accept_language" in request:
             header = request.get("accept_language") or ""
@@ -1150,6 +1198,10 @@ def main():
         sys.exit(1)
     try:
         setup_logging()
+        try:
+            adblock.set_enabled(enabled_from_config(ConfigStore()))
+        except Exception:
+            log.exception("Failed to load ad block setting")
         try:
             start_ipc_server(handle_ipc)
             code = app.exec()

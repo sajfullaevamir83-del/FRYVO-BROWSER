@@ -654,6 +654,142 @@ def test_help_mentions_zoom_mute_persistence(parser):
     assert "mute state of each workspace is saved" in out
 
 
+def test_adblock_command_persists_and_calls_ipc(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        if request.get("action") == "adblock_status":
+            return {
+                "status": "ok",
+                "enabled": False,
+                "blocked": 7,
+                "rules": 42,
+            }
+        if request.get("action") == "adblock_reload":
+            return {"status": "ok", "enabled": True, "blocked": 7, "rules": 43}
+        return {
+            "status": "ok",
+            "enabled": request.get("enabled"),
+            "blocked": 7,
+            "rules": 42,
+        }
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.parse("/fa off")
+    assert calls[-1] == {"action": "adblock", "enabled": False}
+    assert p.config.data["adblock"] is False
+    assert "Ad blocking disabled" in term.output()
+
+    term.lines.clear()
+    p.parse("/f adblock on")
+    assert calls[-1] == {"action": "adblock", "enabled": True}
+    assert p.config.data["adblock"] is True
+    assert "Ad blocking enabled" in term.output()
+
+    term.lines.clear()
+    p.parse("/fa status")
+    assert calls[-1] == {"action": "adblock_status"}
+    out = term.output()
+    assert "Ad blocking: off" in out
+    assert "Blocked this session: 7" in out
+    assert "Rules: 42" in out
+    assert "adblock.txt" in out
+
+    term.lines.clear()
+    p.parse("/fa reload")
+    assert calls[-1] == {"action": "adblock_reload"}
+    assert "Ad block rules reloaded: 43 rule(s)." in term.output()
+
+    term.lines.clear()
+    p.parse("/fa bogus")
+    assert "Usage: /F ADBLOCK" in term.output()
+
+
+def test_adblock_saves_setting_when_daemon_is_down(parser, monkeypatch):
+    p, term = parser
+    monkeypatch.setattr(
+        cp_module,
+        "send_ipc",
+        lambda request, timeout=2.0: {"status": "error", "msg": "no daemon"},
+    )
+    p.parse("/fa off")
+    assert p.config.data["adblock"] is False
+    assert "daemon is not running" in term.output()
+
+
+def test_ram_command_and_prompt_indicator(parser):
+    p, term = parser
+    p.memory.snapshot = lambda force=False: {
+        "running": True,
+        "rss": 300 * 1024**2,
+        "process_count": 4,
+        "system_total": 8 * 1024**3,
+        "system_available": 4 * 1024**3,
+    }
+    p.config.data["ram_indicator"] = True
+
+    p.parse("/f ram")
+    out = term.output()
+    assert "FRYVO RAM: 300.0 MB in 4 process(es)" in out
+    assert "System: 4.0 GB available of 8.0 GB" in out
+    assert "Prompt indicator: on" in out
+
+    prompt = "".join(text for _style, text in p.prompt_parts())
+    assert "RAM 300.0M" in prompt
+
+    term.lines.clear()
+    p.parse("/f ram off")
+    assert p.config.data["ram_indicator"] is False
+    assert "RAM indicator off." in term.output()
+    prompt = "".join(text for _style, text in p.prompt_parts())
+    assert "RAM " not in prompt
+
+    term.lines.clear()
+    p.parse("/f memory on")
+    assert p.config.data["ram_indicator"] is True
+    assert "RAM indicator on." in term.output()
+
+    term.lines.clear()
+    p.parse("/f ram bogus")
+    assert "Usage: /F RAM" in term.output()
+
+
+def test_status_shows_ram_and_adblock(parser, monkeypatch):
+    p, term = parser
+    p.memory.snapshot = lambda force=False: {
+        "running": True,
+        "rss": 300 * 1024**2,
+        "process_count": 4,
+        "system_total": 8 * 1024**3,
+        "system_available": 4 * 1024**3,
+    }
+    monkeypatch.setattr(
+        cp_module,
+        "send_ipc",
+        lambda request, timeout=2.0: {
+            "status": "ok",
+            "sessions": [
+                {
+                    "name": "main",
+                    "url": "https://example.com",
+                    "title": "Example",
+                    "zoom": 100,
+                    "muted": False,
+                    "error": "",
+                }
+            ],
+            "adblock": {"enabled": True, "blocked": 9, "rules": 42},
+        },
+    )
+    p.cmd_status()
+    out = term.output()
+    assert "RAM:       300.0 MB (4 proc)" in out
+    assert "System:    4.0 GB free of 8.0 GB" in out
+    assert "Ad block:  on (9 blocked)" in out
+
+
 def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):
     p, term = parser
     p.parse("/f help")
@@ -674,6 +810,8 @@ def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):
         "DOWNLOADS",
         "WORKSPACES",
         "PROFILE",
+        "AD BLOCKING",
+        "MEMORY",
         "SYSTEM",
     ):
         assert f"\n{heading}\n" in f"\n{out}\n", heading
@@ -689,6 +827,8 @@ def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):
     assert "/f bookmark[k] add[a] <url> [title]" in out
     assert "/f bookmark[k] go[g] <number>" in out
     assert "/f workspace[w] create[c] <name> [private]" in out
+    assert "/f adblock[a] [on|off|status|reload]" in out
+    assert "/f ram [on|off|status]" in out
     assert "How it works:" in out
     # У каждой команды и раздела описан принцип работы.
     assert out.count("How it works:") >= 10

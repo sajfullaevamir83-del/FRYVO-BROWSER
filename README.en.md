@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 0.2.0-beta** · [Русская версия](README.md)
+**Version 0.3.0-beta** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -61,6 +61,18 @@ fryvo[main]> /fbb
   `audioMuted` flag on the already open page, creating no new objects or
   processes; `/fi` shows `Audio: muted`. The mute state also survives a
   daemon restart.
+- **Ad blocker** — `/F ADBLOCK [ON|OFF|STATUS|RELOAD]` (`/fa`), enabled by
+  default. The daemon intercepts QtWebEngine network requests and blocks
+  known ad/tracker domains, ad paths (`/ads/`, `pagead`, etc.) and scripts
+  before they are downloaded, so banners cost no RAM or traffic. The list is
+  built in; an optional `~/.config/fryvo/adblock.txt` adds one domain or
+  `/path/` per line. The setting is stored in `config.json` and works in
+  private workspaces. Top-level page navigation is never blocked.
+- **RAM indicator** — `RAM 312M` after the workspace name in the prompt;
+  `/F RAM [ON|OFF|STATUS]` (`/f memory`) shows the combined RSS of the daemon
+  and its `QtWebEngineProcess` children, free system memory, and toggles the
+  indicator. Its color is green, yellow below 20% free and red below 10%.
+  `/fi` also reports RAM.
 - **Stop and hard reload** — `/F STOP` (`/ft`) stops page loading,
   `/F RELOAD HARD`, `/F HARDReload` (`/fu`) and `Ctrl+Shift+R` reload it
   bypassing the cache. These use the existing page's standard `WebAction`s,
@@ -129,6 +141,8 @@ PYTHONPATH=. python3 -m fryvo.cli
 | `/fn next`, `/fn prev`, `/fn clear` | next/previous match, clear highlighting |
 | `/fz in`, `/fz out`, `/fz reset`, `/fz 150` | page zoom (25–500%); also `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | `/fm on`, `/fm off`, `/fm` | page audio: mute, unmute, toggle (also `Ctrl+M`) |
+| `/fa`, `/fa off`, `/fa status`, `/fa reload` | ad blocker: on/off, statistics, reload the user list |
+| `/f ram`, `/f ram off`, `/f ram status` | FRYVO and system RAM; prompt indicator |
 | `/fwc study` | create workspace `study` (`/F WORKSPACE CREATE`) |
 | `/fwp` | create a private workspace |
 | `/fwl`, `/fwu study`, `/fwd study` | list, switch to, close a workspace |
@@ -140,7 +154,7 @@ PYTHONPATH=. python3 -m fryvo.cli
 | `/fes ddg` | select an engine (`/F ENGINE SET`) |
 | `/fea name https://…?q={q}` | add a custom engine |
 | `/fp` | profile: name, language, sign out of accounts |
-| `/fi` | status: workspace, URL, engine, zoom, audio |
+| `/fi` | status: workspace, URL, engine, zoom, audio, RAM, ad block |
 | `/fv` | FRYVO version |
 | `/fh` | full help |
 | `/fx` | exit |
@@ -160,6 +174,7 @@ excludes temporary files, locks and exported bookmarks.
 | --- | --- |
 | Settings (workspaces, engines) | `~/.config/fryvo/config.json` |
 | User profile (name, language) | `~/.config/fryvo/profile.json` |
+| Optional ad blocker list | `~/.config/fryvo/adblock.txt` |
 | Browsing history | `~/.local/share/fryvo/profiles/default/history.json` |
 | Bookmarks | `~/.local/share/fryvo/profiles/default/bookmarks.json` |
 | Downloads list | `~/.local/share/fryvo/profiles/default/downloads.json` |
@@ -203,6 +218,8 @@ SessionWindow windows (one per workspace)
 - `fryvo/core/session_manager.py` — workspaces.
 - `fryvo/core/url_detect.py` — URL detection and normalization.
 - `fryvo/core/lock.py` — file locks (flock) for the daemon and config.
+- `fryvo/core/adblock.py` — ad blocker rules and thread-safe state;
+  `memory.py` — `/proc` memory snapshot for the indicator.
 - `fryvo/core/search_engines.py`, `history_manager.py`, `bookmarks.py`,
   `downloads.py`, `profile.py`, `config.py`, `paths.py`, `colors.py` — search,
   history, bookmarks, downloads, profile, settings, paths, colors.
@@ -226,8 +243,8 @@ start).
 ```
 
 Qt behavior (find in page, zoom, bookmarks, downloads, audio, STOP, hard
-reload and memory usage) is additionally verified by offscreen scripts
-without a real display:
+reload, ad blocking and memory usage) is additionally verified by offscreen
+scripts without a real display:
 
 ```bash
 QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \

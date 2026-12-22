@@ -205,3 +205,20 @@ def test_command_with_argument_must_be_last_in_chain():
         parse("/fesb")
     with pytest.raises(ParseError):
         parse("/fgs example.com")
+
+
+def test_adblock_and_ram_forms():
+    assert parse("/fa") == [["adblock"]]
+    assert parse("/fa on") == [["adblock", "on"]]
+    assert parse("/fa off") == [["adblock", "off"]]
+    assert parse("/fa status") == [["adblock", "status"]]
+    assert parse("/fa reload") == [["adblock", "reload"]]
+    assert parse("/f adblock on") == [["adblock", "on"]]
+    assert parse("/F ADBLOCK OFF") == [["ADBLOCK", "OFF"]]
+    assert parse("/fadblock") == [["adblock"]]
+
+    assert parse("/fram") == [["ram"]]
+    assert parse("/f ram") == [["ram"]]
+    assert parse("/f ram off") == [["ram", "off"]]
+    assert parse("/f memory") == [["memory"]]
+    assert parse("/F RAM STATUS") == [["RAM", "STATUS"]]

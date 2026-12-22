@@ -42,7 +42,14 @@ _FULL_GROUPS = {
     "download": "download",
 }
 _FULL_KINDS = {name: kind for name, kind in COMMANDS.values()}
-_FULL_KINDS.update({"find": "arg", "zoom": "opt", "reload": "opt", "mute": "opt"})
+_FULL_KINDS.update({
+    "find": "arg",
+    "zoom": "opt",
+    "reload": "opt",
+    "mute": "opt",
+    "ram": "opt",
+    "memory": "opt",
+})
 
 _GROUP_BY_NAME = {
     group_name: subs for group_name, subs in GROUPS.values()
@@ -301,6 +308,27 @@ def _complete_argument(name, sub, token, ctx):
                 ("on", "mute audio"),
                 ("off", "unmute audio"),
                 ("toggle", "toggle audio"),
+            ],
+            token,
+        )
+
+    if name == "adblock" and sub is None:
+        return _filter_candidates(
+            [
+                ("on", "enable ad blocking"),
+                ("off", "disable ad blocking"),
+                ("status", "show statistics"),
+                ("reload", "reload user list"),
+            ],
+            token,
+        )
+
+    if name in ("ram", "memory") and sub is None:
+        return _filter_candidates(
+            [
+                ("on", "show RAM indicator in prompt"),
+                ("off", "hide RAM indicator"),
+                ("status", "show FRYVO and system RAM"),
             ],
             token,
         )

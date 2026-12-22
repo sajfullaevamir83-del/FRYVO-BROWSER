@@ -23,6 +23,12 @@ from fryvo.core.search_engines import SearchEngineManager
 from fryvo.core.history_manager import HistoryManager
 from fryvo.core.bookmarks import BookmarkManager
 from fryvo.core.downloads import DownloadManager
+from fryvo.core.adblock import (
+    DEFAULT_ENABLED,
+    enabled_from_config,
+    user_rules_path,
+)
+from fryvo.core.memory import MemoryMonitor, format_bytes
 from fryvo.core.cmdparse import parse as parse_vim, ParseError
 from fryvo.core.profile import ProfileStore
 from fryvo.core.url_detect import looks_like_url, normalize_url
@@ -50,6 +56,7 @@ class CommandParser:
         "V": "VERSION",
         "X": "EXIT",
         "D": "DOWNLOAD",
+        "A": "ADBLOCK",
     }
 
     SESSION_ALIASES = {
@@ -96,6 +103,7 @@ class CommandParser:
         self.history = HistoryManager(config)
         self.bookmarks = BookmarkManager()
         self.downloads = DownloadManager()
+        self.memory = MemoryMonitor()
         self.search_mode = False
         self.user = ProfileStore()
 
@@ -106,15 +114,36 @@ class CommandParser:
         name = f"private:{session}" if private else session
         name_style = "magenta" if private else "cyan"
         if self.search_mode:
-            return [
+            parts = [
                 ("yellow", "search"), ("dim", "["), (name_style, name), ("dim", "|"),
                 ("green", self.engines.current),
-                ("dim", "]"), ("yellow", "> "),
+                ("dim", "]"),
             ]
-        return [
-            ("green", "fryvo"), ("dim", "["), (name_style, name),
-            ("dim", "]"), ("green", "> "),
-        ]
+            prompt_style = "yellow"
+        else:
+            parts = [
+                ("green", "fryvo"), ("dim", "["), (name_style, name),
+                ("dim", "]"),
+            ]
+            prompt_style = "green"
+        parts += self._ram_prompt_parts()
+        parts.append((prompt_style, "> "))
+        return parts
+
+    def _ram_indicator_enabled(self):
+        if self.config is None:
+            return True
+        value = self.config.data.get("ram_indicator")
+        return value is not False
+
+    def _ram_prompt_parts(self):
+        if not self._ram_indicator_enabled():
+            return []
+        indicator = self.memory.indicator()
+        if indicator is None:
+            return []
+        text, style = indicator
+        return [("dim", " "), (style, f"RAM {text}")]
 
     def prompt(self):
         """Строка для обычного input() (с readline)."""
@@ -283,6 +312,10 @@ class CommandParser:
             self.downloads.list(self.term, sub_args)
         elif cmd_full == "PROFILE":
             self.cmd_profile(sub_args)
+        elif cmd_full == "ADBLOCK":
+            self.cmd_adblock(sub_args)
+        elif cmd_full in ("RAM", "MEMORY"):
+            self.cmd_ram(sub_args)
         elif cmd_full == "STATUS":
             self.cmd_status()
         elif cmd_full == "HELP":
@@ -573,6 +606,98 @@ class CommandParser:
         except ValueError as e:
             self.term.print(f"Error: {e}")
 
+    def cmd_adblock(self, args):
+        arg = (args or "").strip().upper()
+        if arg in ("ON", "OFF"):
+            enabled = arg == "ON"
+            if self.config is not None:
+                with self.config.transaction():
+                    self.config.data["adblock"] = enabled
+            res = send_ipc({"action": "adblock", "enabled": enabled})
+            if res.get("status") == "ok":
+                state = "enabled" if res.get("enabled", enabled) else "disabled"
+                self.term.print(
+                    f"Ad blocking {state}. "
+                    f"Blocked this session: {res.get('blocked', 0)}."
+                )
+            else:
+                self.term.print(
+                    f"Ad blocking {'enabled' if enabled else 'disabled'} in config; "
+                    f"daemon is not running ({res.get('msg')}). "
+                    "It will apply on the next start."
+                )
+            return
+
+        if arg == "RELOAD":
+            res = send_ipc({"action": "adblock_reload"})
+            if res.get("status") == "ok":
+                self.term.print(
+                    f"Ad block rules reloaded: {res.get('rules', 0)} rule(s)."
+                )
+            else:
+                self.term.print(
+                    f"Ad block rules could not be reloaded: {res.get('msg')}"
+                )
+            return
+
+        if arg not in ("", "STATUS"):
+            return self.term.print(
+                "Usage: /F ADBLOCK [ON|OFF|STATUS|RELOAD]"
+            )
+
+        res = send_ipc({"action": "adblock_status"})
+        if res.get("status") == "ok":
+            enabled = bool(res.get("enabled"))
+            blocked = res.get("blocked", 0)
+            rules = res.get("rules", 0)
+            self.term.print(
+                f"Ad blocking: {'on' if enabled else 'off'}\n"
+                f"Blocked this session: {blocked}\n"
+                f"Rules: {rules}\n"
+                f"User list: {user_rules_path()} (optional; one domain or /path/ per line)"
+            )
+        else:
+            enabled = (
+                enabled_from_config(self.config)
+                if self.config is not None
+                else DEFAULT_ENABLED
+            )
+            self.term.print(
+                f"Ad blocking: {'on' if enabled else 'off'} (configured)\n"
+                f"Daemon is not running: {res.get('msg')}"
+            )
+
+    def cmd_ram(self, args):
+        arg = (args or "").strip().upper()
+        if arg in ("ON", "OFF"):
+            enabled = arg == "ON"
+            if self.config is not None:
+                with self.config.transaction():
+                    self.config.data["ram_indicator"] = enabled
+            self.term.print(
+                f"RAM indicator {'on' if enabled else 'off'}."
+            )
+            return
+        if arg not in ("", "STATUS"):
+            return self.term.print("Usage: /F RAM [ON|OFF|STATUS]")
+
+        data = self.memory.snapshot(force=True)
+        if not data.get("running"):
+            return self.term.print("FRYVO RAM: daemon is not running.")
+        lines = [
+            f"FRYVO RAM: {format_bytes(data.get('rss'))} "
+            f"in {data.get('process_count', 0)} process(es)"
+        ]
+        if data.get("system_total") and data.get("system_available") is not None:
+            lines.append(
+                f"System: {format_bytes(data.get('system_available'))} "
+                f"available of {format_bytes(data.get('system_total'))}"
+            )
+        lines.append(
+            f"Prompt indicator: {'on' if self._ram_indicator_enabled() else 'off'}"
+        )
+        self.term.print("\n".join(lines))
+
     def cmd_status(self):
         active = self.sm.active_session
         url = "(unknown)"
@@ -605,6 +730,23 @@ class CommandParser:
         )
         if muted:
             text += "\n  Audio:     muted"
+        mem = self.memory.snapshot()
+        if mem.get("running"):
+            text += (
+                f"\n  RAM:       {format_bytes(mem.get('rss'))} "
+                f"({mem.get('process_count', 0)} proc)"
+            )
+        if mem.get("system_total") and mem.get("system_available") is not None:
+            text += (
+                f"\n  System:    {format_bytes(mem.get('system_available'))} free "
+                f"of {format_bytes(mem.get('system_total'))}"
+            )
+        adblock_info = res.get("adblock") if res.get("status") == "ok" else None
+        if isinstance(adblock_info, dict):
+            text += (
+                f"\n  Ad block:  {'on' if adblock_info.get('enabled') else 'off'} "
+                f"({adblock_info.get('blocked', 0)} blocked)"
+            )
         if error:
             text += f"\n  Error:     failed to load {error}"
         self.term.print(text)
@@ -758,8 +900,30 @@ PROFILE
   reloads open http/https pages immediately, without restarting. logout
   clears cookies, http cache and visited links of the shared profile.
 
+AD BLOCKING
+  /f adblock[a] [on|off|status|reload]
+                    enable/disable the blocker, show session statistics
+                    or reload the optional user list
+  How it works: the daemon intercepts network requests in QtWebEngine and
+  blocks known ad/tracker domains and ad paths before they are downloaded,
+  so blocked banners cost no RAM. The built-in list covers major ad
+  networks; an optional ~/.config/fryvo/adblock.txt adds one domain or
+  /path/ per line (# starts a comment). The setting is saved in config.json
+  and works in private workspaces too. Top-level page navigation is never
+  blocked.
+
+MEMORY
+  /f ram [on|off|status]   show FRYVO/system RAM or toggle the prompt
+                           indicator (also /f memory)
+  How it works: the indicator after the workspace name, e.g.
+  fryvo[main] RAM 312M>, sums RSS of the daemon and its QtWebEngineProcess
+  children from /proc; the color reflects free system memory (green, yellow
+  below 20%, red below 10%). /f status shows the same details. Values are
+  cached for one second.
+
 SYSTEM
-  /f status[i]     workspace, title, URL, engine, zoom, audio and load error
+  /f status[i]     workspace, title, URL, engine, zoom, audio, RAM, ad block
+                   and load error
   /f help[h]       this help
   /f version[v]    show FRYVO version
   /f exit[x]       close all windows and stop the daemon

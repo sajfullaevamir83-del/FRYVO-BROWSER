@@ -378,3 +378,125 @@ def test_load_finished_skips_record_during_traversal(monkeypatch):
     bm.SessionWindow._on_load_finished(win, True)
     assert recorded == []
     assert win._traversal_pending is False
+
+
+def test_adblock_interceptor_blocks_subresources_not_main_frame(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+    from PyQt6.QtWebEngineCore import QWebEngineUrlRequestInfo
+
+    ResourceType = QWebEngineUrlRequestInfo.ResourceType
+
+    class FakeInfo:
+        def __init__(self, url, kind):
+            self.url = url
+            self.kind = kind
+            self.blocked = False
+
+        def requestUrl(self):
+            return FakeUrl(self.url)
+
+        def resourceType(self):
+            return self.kind
+
+        def block(self, value):
+            self.blocked = bool(value)
+
+    checked = []
+
+    class FakeController:
+        def should_block(self, url):
+            checked.append(url)
+            return "doubleclick" in url
+
+    monkeypatch.setattr(bm, "adblock", FakeController())
+    interceptor = bm.AdBlockInterceptor()
+
+    script = FakeInfo(
+        "https://ad.doubleclick.net/banner.js", ResourceType.ResourceTypeScript
+    )
+    interceptor.interceptRequest(script)
+    assert script.blocked is True
+
+    # Переход по адресу не блокируется, даже если домен в списке.
+    navigation = FakeInfo(
+        "https://doubleclick.net/page", ResourceType.ResourceTypeMainFrame
+    )
+    interceptor.interceptRequest(navigation)
+    assert navigation.blocked is False
+    assert checked == ["https://ad.doubleclick.net/banner.js"]
+
+
+def test_adblock_interceptor_survives_broken_request(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class BrokenInfo:
+        def resourceType(self):
+            raise RuntimeError("gone")
+
+    # Ошибка в сетевом потоке не должна пробрасываться наружу.
+    bm.AdBlockInterceptor().interceptRequest(BrokenInfo())
+
+
+def test_install_adblock_reuses_interceptor_for_all_profiles(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeProfile:
+        def __init__(self):
+            self.interceptor = None
+
+        def setUrlRequestInterceptor(self, value):
+            self.interceptor = value
+
+    monkeypatch.setattr(bm, "_adblock_interceptor", None)
+    shared, private = FakeProfile(), FakeProfile()
+    bm._install_adblock(shared)
+    bm._install_adblock(private)
+    assert isinstance(shared.interceptor, bm.AdBlockInterceptor)
+    assert shared.interceptor is private.interceptor
+
+
+def test_ipc_adblock_dispatch_validation_and_status(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeController:
+        def __init__(self):
+            self.enabled = True
+            self.blocked = 3
+            self.rules = 40
+
+        def set_enabled(self, value):
+            self.enabled = bool(value)
+            return self.enabled
+
+        def status(self):
+            return {
+                "enabled": self.enabled,
+                "blocked": self.blocked,
+                "rules": self.rules,
+            }
+
+        def reload_rules(self):
+            self.rules += 1
+            return self.status()
+
+    controller = FakeController()
+    monkeypatch.setattr(bm, "adblock", controller)
+
+    res = bm.handle_ipc_main_thread({"action": "adblock", "enabled": False})
+    assert res == {"status": "ok", "enabled": False, "blocked": 3, "rules": 40}
+    assert controller.enabled is False
+
+    res = bm.handle_ipc_main_thread({"action": "adblock", "enabled": "yes"})
+    assert res["status"] == "error"
+
+    res = bm.handle_ipc_main_thread({"action": "adblock_status"})
+    assert res["status"] == "ok"
+    assert res["enabled"] is False
+
+    res = bm.handle_ipc_main_thread({"action": "adblock_reload"})
+    assert res["status"] == "ok"
+    assert res["rules"] == 41

@@ -64,6 +64,7 @@ class _State:
         self.lock = threading.Lock()
         self.cache_count = 0
         self.cache_headers = []
+        self.ad_hits = 0
         self.slow_started = threading.Event()
 
 
@@ -89,6 +90,24 @@ def _make_handler(state):
                         "<html><head><title>FRYVO Test Page</title></head>"
                         "<body><p>alpha bravo alpha</p></body></html>"
                     )
+                elif self.path == "/adtest":
+                    self._send(
+                        "<html><head><title>Ad Test</title></head><body>"
+                        "<script src=\"/ads/tracker.js\"></script>"
+                        "ad test</body></html>"
+                    )
+                elif self.path == "/ads/tracker.js":
+                    # Сюда запрос попасть не должен: его блокирует демон.
+                    with state.lock:
+                        state.ad_hits += 1
+                    data = b"window.adLoaded = true;"
+                    self.send_response(200)
+                    self.send_header(
+                        "Content-Type", "application/javascript"
+                    )
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
                 elif self.path == "/bookmarked":
                     self._send(
                         "<html><head><title>Bookmarked Page</title></head>"
@@ -303,6 +322,28 @@ def main():
     assert win.current_url() == f"{base}/page", win.current_url()
     assert win.current_title() == "FRYVO Test Page", win.current_title()
     assert term.output()
+
+    # 1b. Блокировщик рекламы: подресурс /ads/... не доходит до сервера.
+    bm.adblock.set_enabled(True)
+    blocked_before = bm.adblock.status()["blocked"]
+    run_and_wait_load(win, lambda: parser.parse(f"/fg {base}/adtest"))
+    assert win.current_title() == "Ad Test", win.current_title()
+    assert state.ad_hits == 0, state.ad_hits
+    assert bm.adblock.status()["blocked"] > blocked_before
+    term.lines.clear()
+    parser.parse("/fa status")
+    assert "Ad blocking: on" in term.output(), term.output()
+
+    # 1c. Индикатор ОЗУ: реальный RSS процесса в приглашении и /f ram.
+    from fryvo.core.memory import MemoryMonitor
+
+    parser.memory = MemoryMonitor(pid_provider=lambda: os.getpid())
+    prompt = "".join(text for _style, text in parser.prompt_parts())
+    assert "RAM " in prompt, prompt
+    term.lines.clear()
+    parser.parse("/f ram")
+    assert "FRYVO RAM:" in term.output(), term.output()
+    assert "process(es)" in term.output(), term.output()
 
     # Снимок памяти/процессов после старта рендерера — базовая точка.
     rss_before = _rss_kb(os.getpid())

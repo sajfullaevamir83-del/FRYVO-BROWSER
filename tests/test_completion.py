@@ -324,3 +324,14 @@ def test_word_start():
     assert word_start("/fw use ", 8) == 8
     assert word_start("abc", 999) == 0
     assert word_start("abc", -5) == 0
+
+
+def test_adblock_and_ram_argument_completion():
+    assert texts(complete("/fa ", 4, CTX)) == ["on", "off", "status", "reload"]
+    assert texts(complete("/fa o", 5, CTX)) == ["on", "off"]
+    assert texts(complete("/f adblock r", 13, CTX)) == ["reload"]
+    assert complete("/fa on ", 7, CTX) == []
+
+    assert texts(complete("/fram ", 6, CTX)) == ["on", "off", "status"]
+    assert texts(complete("/f ram s", 9, CTX)) == ["status"]
+    assert complete("/f ram off ", 11, CTX) == []
