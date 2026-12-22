@@ -342,6 +342,9 @@ def test_sessions_info_contains_muted(monkeypatch):
         def is_muted(self):
             return True
 
+        def is_sleeping(self):
+            return True
+
     monkeypatch.setattr(bm, "windows", {"main": FakeWin()})
     monkeypatch.setattr(
         bm,
@@ -351,7 +354,11 @@ def test_sessions_info_contains_muted(monkeypatch):
     res = bm.handle_ipc_main_thread({"action": "get_sessions_info"})
     info = {s["name"]: s for s in res["sessions"]}
     assert info["main"]["muted"] is True
+    assert info["main"]["sleeping"] is True
+    assert info["main"]["has_window"] is True
     assert info["saved"]["muted"] is False
+    assert info["saved"]["sleeping"] is True
+    assert info["saved"]["has_window"] is False
 
 
 def test_load_finished_skips_record_during_traversal(monkeypatch):

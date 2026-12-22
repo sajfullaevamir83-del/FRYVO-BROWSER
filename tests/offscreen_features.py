@@ -522,6 +522,55 @@ def main():
     assert len(win.findChildren(bm.QWebEngineView)) == 1
     assert rss_delta < 32 * 1024, rss_delta  # меньше 32 МиБ на всё
 
+    # 7. Спящие workspace: закрытое окно остаётся в списке, но страница
+    #    выгружена (Discarded) и снова оживает при показе.
+    sleep_win = bm.create_window("sleep-test", restore=False)
+    sleep_win.show()
+    run_and_wait_load(sleep_win, lambda: sleep_win.navigate(f"{base}/page"))
+    assert sleep_win.isVisible() and not sleep_win.is_sleeping()
+    sleep_win.close()
+    assert wait_until(lambda: sleep_win._page_discarded, 3.0), "страница не уснула"
+    assert sleep_win.is_sleeping()
+    assert sleep_win.page.lifecycleState() == (
+        bm.QWebEnginePage.LifecycleState.Discarded
+    )
+    assert "sleep-test" in bm.windows, "workspace должен остаться после закрытия окна"
+
+    infos = {
+        s["name"]: s
+        for s in bm.handle_ipc_main_thread({"action": "get_sessions_info"})[
+            "sessions"
+        ]
+    }
+    assert infos["sleep-test"]["has_window"] is True
+    assert infos["sleep-test"]["sleeping"] is True
+
+    sleep_win.show()
+    assert wait_until(lambda: not sleep_win.is_sleeping(), 3.0), "страница не проснулась"
+    assert sleep_win.page.lifecycleState() == (
+        bm.QWebEnginePage.LifecycleState.Active
+    )
+    sleep_win.close()
+    assert wait_until(lambda: sleep_win._page_discarded, 3.0)
+
+    # 8. Закрытие приватного окна освобождает его профиль и стирает сессию;
+    #    имя workspace остаётся у CLI и откроется заново с чистым профилем.
+    priv = bm.create_window("private-sleep", private=True, restore=False)
+    priv.show()
+    run_and_wait_load(priv, lambda: priv.navigate(f"{base}/page"))
+    assert "private-sleep" in bm.windows
+    assert len(bm._private_profiles) == 1
+    priv.close()
+    assert wait_until(lambda: "private-sleep" not in bm.windows, 3.0)
+    assert wait_until(lambda: len(bm._private_profiles) == 0, 3.0)
+
+    # Созданный, но ещё не открытый workspace не держит окно/страницу.
+    res = bm.handle_ipc_main_thread(
+        {"action": "create_session", "session": "lazy-test", "private": False}
+    )
+    assert res == {"status": "ok"}
+    assert "lazy-test" not in bm.windows
+
     server.shutdown()
     server.server_close()
 

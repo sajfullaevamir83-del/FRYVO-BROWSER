@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 0.3.0-beta** · [Русская версия](README.md)
+**Version 0.5.0-beta** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -21,12 +21,18 @@ fryvo[main]> /fbb
 
 - **Workspaces** — named browser windows with their own page and history; a
   shared profile (cookies and logins work across all workspaces), with the
-  active workspace shown in the prompt.
+  active workspace shown in the prompt. Closing a window does not delete the
+  workspace: it stays in `/fwl` asleep — its page is discarded
+  (`LifecycleState.Discarded`), not rendered and holding no renderer memory;
+  `/fwu <name>` wakes it. A created but never-opened workspace creates no
+  window until the first navigation either.
 - **Private workspaces** — separate cookies, no history, everything is wiped
-  when FRYVO exits. A file downloaded in a private workspace is still saved
-  to the downloads folder, but it is not added to the shared `/fdl` list;
-  private page URLs are not written to history or to normal `daemon.log`
-  messages.
+  when FRYVO exits; closing a private workspace window immediately wipes its
+  cookies/cache and releases its profile (the name stays in the list, and
+  reopening starts a clean session). A file downloaded in a private
+  workspace is still saved to the downloads folder, but it is not added to
+  the shared `/fdl` list; private page URLs are not written to history or to
+  normal `daemon.log` messages.
 - **Search** — built-in engines (google, duckduckgo, bing, yandex), short
   aliases (`ddg`, `g`, `b`, `y`), custom engines via `/F ENGINE ADD` (a
   built-in engine can be overridden too), engine removal (including built-in
@@ -81,9 +87,9 @@ fryvo[main]> /fbb
 - **Fullscreen** — F11 and the player button on web pages.
 - **Low memory usage** — one renderer process for all workspaces, with
   GPU/WebGL, spell checking and Chromium background services disabled; a
-  hidden window discards its page (`LifecycleState.Discarded`) and restores
-  it when shown. `Ctrl+C` exits only the terminal; the daemon keeps running.
-  `/F EXIT` closes everything.
+  hidden or closed window discards its page (`LifecycleState.Discarded`) and
+  restores it when shown. `Ctrl+C` exits only the terminal; the daemon keeps
+  running. `/F EXIT` closes everything.
 
 ## Requirements and compatibility
 
@@ -155,7 +161,7 @@ PYTHONPATH=. python3 -m fryvo.cli
 | `/fes ddg` | select an engine (`/F ENGINE SET`) |
 | `/fea name https://…?q={q}` | add a custom engine |
 | `/fp` | profile: name, language, sign out of accounts |
-| `/fi` | status: workspace, URL, engine, zoom, audio, RAM, ad block |
+| `/fi` | status: workspace, URL, engine, zoom, audio, window state, RAM, ad block |
 | `/fv` | FRYVO version |
 | `/fh` | full help |
 | `/fx` | exit |
@@ -220,7 +226,8 @@ SessionWindow windows (one per workspace)
 - `fryvo/core/url_detect.py` — URL detection and normalization.
 - `fryvo/core/lock.py` — file locks (flock) for the daemon and config.
 - `fryvo/core/adblock.py` — ad blocker rules and thread-safe state;
-  `memory.py` — `/proc` memory snapshot for the indicator.
+  `memory.py` — `/proc` memory snapshot for the indicator; `render.py` —
+  Chromium flags and software/hardware rendering selection.
 - `fryvo/core/search_engines.py`, `history_manager.py`, `bookmarks.py`,
   `downloads.py`, `profile.py`, `config.py`, `paths.py`, `colors.py` — search,
   history, bookmarks, downloads, profile, settings, paths, colors.
@@ -229,8 +236,11 @@ SessionWindow windows (one per workspace)
 
 Check the daemon log: `~/.local/state/fryvo/daemon.log`. On a failed start the
 CLI prints the last lines from it. A common cause on hybrid graphics is a
-problematic GPU driver; `cli.py` already starts QtWebEngine with software
-rendering.
+problematic GPU driver; by default `cli.py` starts QtWebEngine with software
+rendering. If GPU acceleration is stable on your machine, hardware mode can
+be enabled with `FRYVO_GPU=1` (after `/F EXIT` and a fresh start): it removes
+`--disable-gpu` and `LIBGL_ALWAYS_SOFTWARE`. If you see artifacts or hangs,
+go back to software mode (unset `FRYVO_GPU`).
 
 A stale socket left after a daemon crash can be removed manually:
 `rm ~/.local/state/fryvo/fryvo.sock` (the CLI also does this on the next

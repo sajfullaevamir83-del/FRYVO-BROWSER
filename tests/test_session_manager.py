@@ -282,3 +282,40 @@ def test_two_instances_do_not_lose_each_others_workspaces(tmp_path, fake_ipc):
     first.use("study", FakeTerm())
     assert "study" in first.sessions
     assert first.active_session == "study"
+
+
+def test_list_sessions_marks_sleeping_and_not_open(config, fake_ipc, monkeypatch):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    sm.create_private("", term)
+
+    def info_send(request, timeout=2.0):
+        if request.get("action") == "get_sessions_info":
+            return {
+                "status": "ok",
+                "sessions": [
+                    {
+                        "name": "work",
+                        "url": "https://work.example",
+                        "title": "Work Page",
+                        "has_window": True,
+                        "sleeping": True,
+                    },
+                    {
+                        "name": "main",
+                        "url": "https://saved.example",
+                        "title": "Saved Page",
+                        "has_window": False,
+                        "sleeping": True,
+                    },
+                ],
+            }
+        return {"status": "ok"}
+
+    monkeypatch.setattr(sm_module, "send_ipc", info_send)
+    sm.list_sessions(term)
+    out = term.output()
+    assert "Work Page — https://work.example  (sleeping)" in out
+    assert "Saved Page — https://saved.example  (not open)" in out
+    assert "private1" in out and "(not open)" in out

@@ -790,6 +790,39 @@ def test_status_shows_ram_and_adblock(parser, monkeypatch):
     assert "Ad block:  on (9 blocked)" in out
 
 
+def test_status_shows_sleeping_and_not_open_window(parser, monkeypatch):
+    p, term = parser
+    p.memory.snapshot = lambda force=False: {"running": False}
+
+    state = {"sessions": []}
+
+    def fake_send(request, timeout=2.0):
+        assert request["action"] == "get_sessions_info"
+        return {"status": "ok", "sessions": list(state["sessions"])}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+
+    state["sessions"] = [
+        {
+            "name": "main",
+            "url": "https://example.com",
+            "title": "Example",
+            "zoom": 100,
+            "muted": False,
+            "error": "",
+            "has_window": True,
+            "sleeping": True,
+        }
+    ]
+    p.cmd_status()
+    assert "Window:    sleeping (page discarded)" in term.output()
+
+    term.lines.clear()
+    state["sessions"] = []
+    p.cmd_status()
+    assert "Window:    not open" in term.output()
+
+
 def test_help_headings_caps_commands_lowercase_and_how_it_works(parser):
     p, term = parser
     p.parse("/f help")

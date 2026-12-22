@@ -206,7 +206,13 @@ class SessionManager:
                 title = info.get("title") or ""
                 # Заголовок страницы читается лучше, чем голый URL.
                 label = f"{title} — {url}" if title and url != "New Tab" else url
-                term.print(f"{active} {name:<12} {label}{tag}")
+                if not info or info.get("has_window") is False:
+                    state = "  (not open)"
+                elif info.get("sleeping"):
+                    state = "  (sleeping)"
+                else:
+                    state = ""
+                term.print(f"{active} {name:<12} {label}{tag}{state}")
         else:
             term.print(f"Failed to fetch workspace info: {res.get('msg')}")
 

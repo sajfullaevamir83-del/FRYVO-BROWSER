@@ -705,6 +705,9 @@ class CommandParser:
         zoom = 100
         error = ""
         muted = False
+        found = False
+        has_window = None
+        sleeping = False
 
         res = send_ipc({"action": "get_sessions_info"})
         if res.get("status") == "ok":
@@ -715,6 +718,9 @@ class CommandParser:
                     zoom = s.get("zoom", 100)
                     error = s.get("error", "")
                     muted = bool(s.get("muted", False))
+                    found = True
+                    has_window = s.get("has_window")
+                    sleeping = bool(s.get("sleeping"))
                     break
         else:
             url = f"(error: {res.get('msg')})"
@@ -730,6 +736,10 @@ class CommandParser:
         )
         if muted:
             text += "\n  Audio:     muted"
+        if not found or has_window is False:
+            text += "\n  Window:    not open"
+        elif sleeping:
+            text += "\n  Window:    sleeping (page discarded)"
         mem = self.memory.snapshot()
         if mem.get("running"):
             text += (
@@ -886,6 +896,11 @@ WORKSPACES
   profile); private workspaces have their own in-memory cookies, keep no
   history and are wiped when FRYVO exits. The active workspace is shown in
   the prompt: fryvo[main]> or fryvo[private:name]>.
+  Closing a normal workspace window puts it to sleep: the workspace stays in
+  /f workspace list, but its page is discarded (not rendered, no renderer
+  memory); /f workspace use wakes it. Closing a private window wipes its
+  cookies/cache immediately; the name stays and reopening starts clean.
+  Created but never-opened workspaces get a window only on first use/go.
   The last page, zoom and mute of a workspace are restored on the next
   launch (private workspaces restore nothing).
   /f session ... still works as the old name for /f workspace.
@@ -923,10 +938,12 @@ MEMORY
   details. Values are cached for one second.
 
 SYSTEM
-  /f status[i]     workspace, title, URL, engine, zoom, audio, RAM, ad block
-                   and load error
+  /f status[i]     workspace, title, URL, engine, zoom, audio, window state,
+                   RAM, ad block and load error
   /f help[h]       this help
   /f version[v]    show FRYVO version
   /f exit[x]       close all windows and stop the daemon
   How it works: Ctrl+C in the terminal closes only the CLI; the daemon and
-  open pages keep running. /f exit stops the daemon and closes everything."""))
+  open pages keep running. /f exit stops the daemon and closes everything.
+  Environment: FRYVO_GPU=1 enables hardware rendering instead of the default
+  software renderer (restart the daemon to apply; unset if unstable)."""))

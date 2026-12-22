@@ -25,6 +25,7 @@ from fryvo.core.session_manager import SessionManager
 from fryvo.core.config import ConfigStore
 from fryvo.core import colors, inputline
 from fryvo.core.paths import readline_history_path, daemon_log_path
+from fryvo.core.render import chromium_flags, gpu_enabled
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
 # only GNU Readline does. Importing it patches input() to support
@@ -54,18 +55,6 @@ except ImportError:
     pass
 
 
-# Флаги Chromium для демона: программный рендеринг (стабильность на
-# гибридной графике) и минимум лишнего расхода ОЗУ - один процесс рендера
-# на все вкладки-воркспейсы, без фоновых сервисов, с ограничением кучи JS.
-CHROMIUM_FLAGS = (
-    "--disable-gpu --disable-gpu-compositing --disable-software-rasterizer "
-    "--renderer-process-limit=1 --process-per-site "
-    "--disable-features=SitePerProcess,Translate,MediaRouter,OptimizationHints "
-    "--disable-background-networking --disable-component-update --disable-sync "
-    "--disable-default-apps --disable-extensions "
-    "--js-flags=--max-old-space-size=256"
-)
-
 
 def ensure_browser_manager():
     if os.path.exists(SOCK_PATH):
@@ -80,15 +69,15 @@ def ensure_browser_manager():
         except OSError:
             pass
 
-    # На некоторых машинах (особенно с гибридной Intel/AMD графикой и
-    # проблемными связками GPU-драйверов) QtWebEngine теряет GPU-контекст
-    # в бесконечном цикле (Vulkan/EGL "Context lost" ошибки) - из-за этого
-    # окно рендерится, но не реагирует на клики мыши вообще. Полностью
-    # отключаем GPU-ускорение и переходим на программный (software)
-    # рендеринг - медленнее, зато стабильно и клики работают.
+    # По умолчанию - программный рендеринг (стабильность на гибридной
+    # графике); FRYVO_GPU=1 включает аппаратный режим для машин, где
+    # GPU-контекст QtWebEngine не ломается.
     env = os.environ.copy()
-    env["QTWEBENGINE_CHROMIUM_FLAGS"] = CHROMIUM_FLAGS
-    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    env["QTWEBENGINE_CHROMIUM_FLAGS"] = chromium_flags()
+    if gpu_enabled():
+        env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+    else:
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
 
     # Daemonize the browser manager
     subprocess.Popen(

@@ -800,12 +800,14 @@ class SessionWindow(QMainWindow):
         return _find_on_page(self.page, "")
 
     def _discard_page(self):
-        """Скрытое окно отдаёт память рендерера.
+        """Спящее окно отдаёт память рендерера.
 
         QtWebEngine умеет выгрузить страницу (LifecycleState.Discarded);
         при следующем показе окна она автоматически восстанавливается.
+        Discarded разрешён только для невидимой страницы, поэтому
+        проверяем isVisible() - таймер мог сработать после повторного show().
         """
-        if self._page_discarded:
+        if self._page_discarded or self.isVisible():
             return
         states = getattr(QWebEnginePage, "LifecycleState", None)
         if states is None:
@@ -816,17 +818,55 @@ class SessionWindow(QMainWindow):
         except (RuntimeError, TypeError):
             pass
 
+    def _activate_page(self):
+        if not self._page_discarded:
+            return
+        self._page_discarded = False
+        try:
+            self.page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
+        except (RuntimeError, TypeError):
+            pass
+
+    def sleep(self):
+        """Усыпить workspace: скрыть окно и выгрузить страницу.
+
+        Само окно и имя workspace остаются в windows, поэтому /fwl и
+        /fwu его видят; при следующем показе страница загрузится заново.
+        """
+        if self.isVisible():
+            self.hide()
+        self._discard_page()
+        return self._page_discarded
+
+    def wake(self):
+        """Показать окно и вернуть страницу в активное состояние."""
+        self._grab_focus()
+
+    def is_sleeping(self):
+        """Workspace существует, но окно скрыто/страница выгружена."""
+        return self._page_discarded or not self.isVisible()
+
     def showEvent(self, event):
         super().showEvent(event)
-        if self._page_discarded:
-            self._page_discarded = False
-            try:
-                self.page.setLifecycleState(QWebEnginePage.LifecycleState.Active)
-            except (RuntimeError, TypeError):
-                pass
+        self._activate_page()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        # Любое скрытие (крестик, минимизация, /f exit) усыпляет страницу.
+        QTimer.singleShot(0, self._discard_page)
 
     def closeEvent(self, event):
-        # Hide instead of destroying to preserve state if user clicks 'X'
+        if self.private:
+            # Приватное пространство эфемерно: закрытие окна стирает его
+            # куки/кеш и освобождает профиль. Имя остаётся в CLI, а
+            # следующее открытие создаст чистый приватный профиль.
+            event.accept()
+            windows.pop(self.name, None)
+            self.page.deleteLater()
+            self.deleteLater()
+            log.info("Private workspace %s closed and wiped", self.name)
+            return
+        # Обычное окно не уничтожаем: workspace остаётся и спит.
         event.ignore()
         self.hide()
         # hide() ещё не обработан до возврата в цикл событий, а Discarded
@@ -902,7 +942,8 @@ def handle_ipc_main_thread(request):
                 "status": "error",
                 "msg": "Workspace already exists with a different privacy mode",
             }
-        create_window(session, private=private)
+        # Окно создаётся лениво - при первом use_session/go. Так созданное,
+        # но ещё не открытое пространство не держит QWebEnginePage.
         return {"status": "ok"}
     elif action == "use_session":
         # После перезапуска окон нет, а имена сохранены в конфиге CLI -
@@ -1069,6 +1110,8 @@ def handle_ipc_main_thread(request):
                     "zoom": win.zoom_percent(),
                     "muted": win.is_muted(),
                     "error": getattr(win, "last_error", ""),
+                    "sleeping": win.is_sleeping(),
+                    "has_window": True,
                 }
             )
             seen.add(name)
@@ -1095,6 +1138,8 @@ def handle_ipc_main_thread(request):
                     "zoom": round(zoom),
                     "muted": saved.get("muted") is True,
                     "error": "",
+                    "sleeping": True,
+                    "has_window": False,
                 }
             )
         return {"status": "ok", "sessions": info, "adblock": adblock.status()}
