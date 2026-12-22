@@ -807,7 +807,11 @@ class SessionWindow(QMainWindow):
         Discarded разрешён только для невидимой страницы, поэтому
         проверяем isVisible() - таймер мог сработать после повторного show().
         """
-        if self._page_discarded or self.isVisible():
+        try:
+            if self._page_discarded or self.isVisible():
+                return
+        except RuntimeError:
+            # Окно уже удалено (например, /fwd после скрытия) - выгружать нечего.
             return
         states = getattr(QWebEnginePage, "LifecycleState", None)
         if states is None:
@@ -1077,9 +1081,15 @@ def handle_ipc_main_thread(request):
     elif action == "close_session":
         if session in windows:
             win = windows[session]
-            win.hide()
-            win.deleteLater()
-            del windows[session]
+            if win.private:
+                # Для приватного пространства важен closeEvent: он снимает
+                # окно со страницей и стирает профиль. deleteLater() без
+                # closeEvent оставлял профиль живым до отложенного удаления.
+                win.close()
+            else:
+                win.hide()
+                win.deleteLater()
+            windows.pop(session, None)
         _forget_window_state(session)
         return {"status": "ok"}
     elif action == "adblock":

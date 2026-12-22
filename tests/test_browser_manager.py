@@ -507,3 +507,57 @@ def test_ipc_adblock_dispatch_validation_and_status(monkeypatch):
     res = bm.handle_ipc_main_thread({"action": "adblock_reload"})
     assert res["status"] == "ok"
     assert res["rules"] == 41
+
+
+def test_ipc_close_private_session_uses_close_event(monkeypatch):
+    """Закрытие приватного workspace через /fwd должно стирать профиль,
+    а не только скрывать окно отложенным deleteLater()."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        def __init__(self, private):
+            self.private = private
+            self.closed = False
+            self.hidden = False
+            self.deleted = False
+
+        def close(self):
+            self.closed = True
+
+        def hide(self):
+            self.hidden = True
+
+        def deleteLater(self):
+            self.deleted = True
+
+    private_win = FakeWin(True)
+    normal_win = FakeWin(False)
+    monkeypatch.setattr(bm, "windows", {"priv": private_win, "work": normal_win})
+    monkeypatch.setattr(bm, "_forget_window_state", lambda name: None)
+
+    res = bm.handle_ipc_main_thread({"action": "close_session", "session": "priv"})
+    assert res == {"status": "ok"}
+    assert private_win.closed is True
+    assert private_win.deleted is False
+    assert "priv" not in bm.windows
+
+    res = bm.handle_ipc_main_thread({"action": "close_session", "session": "work"})
+    assert res == {"status": "ok"}
+    assert normal_win.hidden is True
+    assert normal_win.deleted is True
+    assert "work" not in bm.windows
+
+
+def test_discard_page_after_window_deleted_is_safe():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class DeletedWin:
+        _page_discarded = False
+
+        def isVisible(self):
+            raise RuntimeError("wrapped C/C++ object has been deleted")
+
+    # Таймер скрытия мог сработать после deleteLater() - не должен падать.
+    assert bm.SessionWindow._discard_page(DeletedWin()) is None

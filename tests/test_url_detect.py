@@ -162,6 +162,14 @@ def test_parse_search_mode_still_searches_plain_text(parser, monkeypatch):
     assert "hello" in calls[-1]["url"]
 
 
+def test_parse_search_mode_bare_prefix_leaves_mode(parser):
+    p, term = parser
+    p.search_mode = True
+    p.parse("/f")
+    assert p.search_mode is False
+    assert "Search mode off." in term.output()
+
+
 def test_parse_invalid_slash_command_still_uses_prefix_hint(parser):
     p, term = parser
     p.parse("/x something")

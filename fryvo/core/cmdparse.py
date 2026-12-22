@@ -96,6 +96,7 @@ FULL_WORDS = {
 }
 
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
+_MAX_REPEAT = 1000
 
 
 def parse(line):
@@ -136,9 +137,17 @@ def _parse_chain(head, rest):
         j = i
         while j < len(head) and head[j].isdigit():
             j += 1
-        count = int(head[i:j]) if j > i else 1
+        if j > i:
+            try:
+                count = int(head[i:j])
+            except ValueError:
+                raise ParseError("слишком большое число повторов") from None
+        else:
+            count = 1
         if count < 1:
             raise ParseError("число повторов должно быть больше нуля")
+        if count > _MAX_REPEAT:
+            raise ParseError(f"слишком много повторов (максимум {_MAX_REPEAT})")
         i = j
         if i >= len(head):
             raise ParseError("после числа нужна команда")

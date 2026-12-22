@@ -151,6 +151,11 @@ class HistoryManager:
                 del entries[: len(entries) - self.MAX_PER_SESSION]
             self._save()
 
+    def load_data(self):
+        """Свежие данные с диска (для проверок без записи)."""
+        with self._locked():
+            return self._load()
+
     def get_url(self, session, index):
         self.data = self._load()
         entries = self.data.get(session, [])

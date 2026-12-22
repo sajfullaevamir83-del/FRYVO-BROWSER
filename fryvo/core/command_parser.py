@@ -370,9 +370,13 @@ class CommandParser:
     def cmd_history_go(self, args):
         if self._private_no_history():
             return
-        if not args or not args.strip().lstrip("-").isdigit():
+        raw = (args or "").strip()
+        if not raw.isdigit():
             return self.term.print("Usage: /F HISTORY GO <number>  (see /F HISTORY LIST for numbers)")
-        idx = int(args.strip())
+        try:
+            idx = int(raw)
+        except ValueError:
+            return self.term.print("Usage: /F HISTORY GO <number>  (see /F HISTORY LIST for numbers)")
         url = self.history.get_url(self.sm.active_session, idx)
         if url is None:
             return self.term.print(f"No history entry #{idx} for workspace '{self.sm.active_session}'.")
@@ -387,7 +391,7 @@ class CommandParser:
             # История любого пространства по имени, в том числе уже закрытого
             if arg in self.sm.private:
                 self.term.print("Private workspaces keep no history.")
-            elif arg not in self.sm.sessions and arg not in self.history.data:
+            elif arg not in self.sm.sessions and arg not in self.history.load_data():
                 self.term.print(f"No workspace or history named '{arg}'.")
             else:
                 self.history.clear(arg, self.term)
@@ -398,10 +402,14 @@ class CommandParser:
         parts = args.split()
         if not parts or not parts[0].isdigit():
             return self.term.print("Usage: /F HISTORY DEL <number> [workspace]  (numbers: /F HISTORY LIST)")
+        try:
+            index = int(parts[0])
+        except ValueError:
+            return self.term.print("Usage: /F HISTORY DEL <number> [workspace]  (numbers: /F HISTORY LIST)")
         ws = parts[1] if len(parts) > 1 else self.sm.active_session
         if ws in self.sm.private:
             return self.term.print("Private workspaces keep no history.")
-        self.history.delete_entry(ws, int(parts[0]), self.term)
+        self.history.delete_entry(ws, index, self.term)
 
     def cmd_bookmark_add(self, args):
         args = (args or "").strip()
@@ -420,7 +428,12 @@ class CommandParser:
             return self.term.print(
                 "Usage: /F BOOKMARK GO <number>  (numbers: /F BOOKMARK LIST)"
             )
-        index = int(arg)
+        try:
+            index = int(arg)
+        except ValueError:
+            return self.term.print(
+                "Usage: /F BOOKMARK GO <number>  (numbers: /F BOOKMARK LIST)"
+            )
         url = self.bookmarks.get_url(index)
         if url is None:
             return self.term.print(f"No bookmark #{index}.")
@@ -432,7 +445,13 @@ class CommandParser:
             return self.term.print(
                 "Usage: /F BOOKMARK DEL <number>  (numbers: /F BOOKMARK LIST)"
             )
-        self.bookmarks.delete(int(arg), self.term)
+        try:
+            index = int(arg)
+        except ValueError:
+            return self.term.print(
+                "Usage: /F BOOKMARK DEL <number>  (numbers: /F BOOKMARK LIST)"
+            )
+        self.bookmarks.delete(index, self.term)
 
     def cmd_bookmark_export(self, args):
         path = (args or "").strip() or os.path.expanduser(
@@ -806,8 +825,7 @@ SEARCH MODE
   /f search[s] without a query switches the prompt to
   search[workspace|engine]>. Anything typed without /f becomes a search
   query for the active engine. Normal commands still work inside it
-  (/fb, /fes ddg, ...); /fg opens a URL. A bare /f or /f search turns
-  search mode off.
+  (/fb, /fes ddg, ...); /fg opens a URL. A bare /f turns search mode off.
 
 FIND ON PAGE
   /f find[n] <text>          highlight and jump to the first match; prints

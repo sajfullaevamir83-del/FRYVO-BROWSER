@@ -896,3 +896,37 @@ def test_completion_context(parser):
     # у приватного пространства истории нет
     p.sm.active_session = "secret"
     assert p.completion_context()["history"] == []
+
+
+def test_history_go_rejects_negative_and_malformed_numbers(parser):
+    p, term = parser
+    for bad in ("--3", "-3", "++3", "1.5"):
+        term.lines.clear()
+        p.cmd_history_go(bad)
+        assert "Usage: /F HISTORY GO <number>" in term.output(), bad
+
+
+def test_history_clear_checks_fresh_disk_data(parser):
+    p, term = parser
+    # Другой процесс (или демон) записал историю для закрытого пространства
+    # уже после создания парсера: /fyc <name> должен увидеть свежий файл.
+    p.history.record("old", "https://old.example")
+    p.sm.sessions = ["main"]
+    p.parse("/fyc old")
+    assert "Cleared history for workspace 'old'." in term.output()
+    assert p.history.load_data().get("old") == []
+
+
+def test_huge_numeric_arguments_do_not_crash_parser(parser):
+    p, term = parser
+    huge = "9" * 5000
+    for cmd in (
+        f"/fyg {huge}",
+        f"/fyd {huge}",
+        f"/fkg {huge}",
+        f"/fkd {huge}",
+        "/f" + huge + "b",
+    ):
+        term.lines.clear()
+        p.parse(cmd)
+        assert term.output(), cmd

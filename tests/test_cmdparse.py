@@ -222,3 +222,11 @@ def test_adblock_and_ram_forms():
     assert parse("/f ram off") == [["ram", "off"]]
     assert parse("/f memory") == [["memory"]]
     assert parse("/F RAM STATUS") == [["RAM", "STATUS"]]
+
+
+def test_huge_repeat_count_is_rejected_instead_of_hanging():
+    with pytest.raises(ParseError):
+        parse("/f" + "9" * 5000 + "b")
+    with pytest.raises(ParseError):
+        parse("/f1001b")
+    assert parse("/f1000b") == [["back"]] * 1000

@@ -17,197 +17,958 @@ fryvo[main]> /fs how dns works
 fryvo[main]> /fbb
 ```
 
+Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
+
+## Contents
+
+- [Features](#features)
+- [Requirements and compatibility](#requirements-and-compatibility)
+- [Installing from scratch](#installing-from-scratch)
+- [First launch and smoke test](#first-launch-and-smoke-test)
+- [Updating and uninstalling](#updating-and-uninstalling)
+- [Quick start](#quick-start)
+- [Command syntax](#command-syntax)
+- [Command reference](#command-reference)
+- [Where data lives and how privacy is protected](#where-data-lives-and-how-privacy-is-protected)
+- [Architecture](#architecture)
+- [RAM, performance and rendering](#ram-performance-and-rendering)
+- [Environment variables](#environment-variables)
+- [Troubleshooting](#troubleshooting)
+- [Development and tests](#development-and-tests)
+- [License and contacts](#license-and-contacts)
+
 ## Features
 
 - **Workspaces** — named browser windows with their own page and history; a
-  shared profile (cookies and logins work across all workspaces), with the
-  active workspace shown in the prompt. Closing a window does not delete the
+  shared profile (cookies and logins work across all normal workspaces), with
+  the active workspace shown in the prompt. Closing a window does not delete the
   workspace: it stays in `/fwl` asleep — its page is discarded
   (`LifecycleState.Discarded`), not rendered and holding no renderer memory;
-  `/fwu <name>` wakes it. A created but never-opened workspace creates no
-  window until the first navigation either.
+  `/fwu <name>` wakes it. A created but never-opened workspace gets a window
+  only on first use/go.
 - **Private workspaces** — separate cookies, no history, everything is wiped
-  when FRYVO exits; closing a private workspace window immediately wipes its
-  cookies/cache and releases its profile (the name stays in the list, and
-  reopening starts a clean session). A file downloaded in a private
-  workspace is still saved to the downloads folder, but it is not added to
-  the shared `/fdl` list; private page URLs are not written to history or to
-  normal `daemon.log` messages.
+  when FRYVO stops; closing a private workspace window immediately wipes its
+  cookies/cache and releases the profile (the name stays in the current CLI,
+  and reopening starts a clean session). A file downloaded in a private
+  workspace is saved to the downloads folder but is not added to the shared
+  `/fdl` list; private page URLs are not written to history or regular
+  `daemon.log` messages.
 - **Search** — built-in engines (google, duckduckgo, bing, yandex), short
-  aliases (`ddg`, `g`, `b`, `y`), custom engines via `/F ENGINE ADD` (a
-  built-in engine can be overridden too), engine removal (including built-in
-  ones) and the `/FS` search mode. Alias names are reserved.
-- **History** — per workspace: list, open, delete an entry, clear.
-- **Bookmarks** — one numbered list shared by all workspaces in
-  `bookmarks.json`: add with a title, list, open, delete and clear, plus
-  JSON export/import (`/fkx`, `/fki`) for moving bookmarks to another
-  machine. Only the CLI stores and reads them; the daemon and QtWebEngine
-  know nothing about them, so they cost no browser RAM.
-- **Downloads** — `/fdl` lists every downloaded file: state mark (✓ done,
-  ⚠ interrupted, ✗ cancelled), time, size on disk and the source URL;
-  `/fdl all` shows the full history. The daemon maintains the list in
-  `downloads.json`, so it is visible from any workspace. Files are saved to
-  the system downloads folder (`~/Downloads`); existing files are never
-  overwritten.
+  aliases (`ddg`, `g`, `b`, `y`), custom engines via `/F ENGINE ADD` (built-ins
+  can be overridden too), removing engines (including built-ins), and `/FS`
+  search mode. Alias names are reserved.
+- **History** — per normal workspace: list, go to an entry, delete an entry,
+  clear.
+- **Bookmarks** — one shared numbered list in `bookmarks.json` for all
+  workspaces: add with a title, list, open, delete, clear, plus JSON export and
+  import (`/fkx`, `/fki`) for moving bookmarks to another machine. They are
+  stored and read only by the CLI; the daemon and QtWebEngine know nothing
+  about them, so browser RAM usage is unaffected.
+- **Downloads** — `/fdl` lists every downloaded file: state marker (✓ done,
+  ⚠ interrupted, ✗ cancelled), time, size on disk and source URL; `/fdl all`
+  shows the full list. The daemon maintains `downloads.json`, so the list is
+  visible from any workspace. Files are saved to the system downloads folder
+  and existing files are never overwritten.
 - **Profile** — name and page language (`Accept-Language`), sign out of all
-  accounts. Language changes apply immediately without a restart: the shared
-  and private profiles are updated and open pages are reloaded.
-- **Vim-like command language** — chained short commands, numeric repeats,
-  history-based completion, input and help highlighting.
+  accounts. Changing the language applies immediately without a restart: the
+  shared profile and all private profiles are updated and open pages are
+  reloaded.
+- **Vim-like command language** — chains of short commands, numeric repeats,
+  history-based input completion, and input/help highlighting.
 - **Tab completion** — commands and groups (`/fg`, `/fes`, …), full words,
-  workspace names (including private ones), engines and their aliases, and
-  URLs from the current workspace history (newest first). The menu opens only
-  on Tab, with no suggestions while typing.
-- **Find in page** — `/F FIND <text>` (`/fn <text>`), `next`/`prev` and
-  `clear`; the CLI prints `Match N of M` or `Not found`.
+  workspace names (including private ones), engines and their aliases, URLs
+  from the current workspace history (newest first), and bookmark numbers.
+  The menu opens only on Tab, with no hints while typing.
+- **Find in page** — `/F FIND <text>` (`/fn <text>`), `next`/`prev`/`clear`;
+  the CLI prints `Match N of M` or `Not found`.
 - **Zoom** — `/F ZOOM IN|OUT|RESET|<N>` (`/fz …`) and `Ctrl++`, `Ctrl+-`,
-  `Ctrl+0`; step ×1.1, range 25–500%. The current zoom is shown in `/fi`.
-  Each workspace's zoom is saved to disk and restored on the next launch.
-- **Page audio** — `/F MUTE [ON|OFF|TOGGLE]` and `Ctrl+M`: muting uses the
-  `audioMuted` flag on the already open page, creating no new objects or
-  processes; `/fi` shows `Audio: muted`. The mute state also survives a
-  daemon restart.
+  `Ctrl+0`; step ×1.1, limits 25–500%. Current zoom is shown in `/fi`. Each
+  workspace's zoom is saved to disk and restored on the next launch.
+- **Page audio** — `/F MUTE [ON|OFF|TOGGLE]` and `Ctrl+M`: mute is a flag
+  (`audioMuted`) on the existing page, creating no new objects or processes;
+  `/fi` shows `Audio: muted`. Mute state also survives a daemon restart.
 - **Ad blocker** — `/F ADBLOCK [ON|OFF|STATUS|RELOAD]` (`/fa`), enabled by
-  default. The daemon intercepts QtWebEngine network requests and blocks
-  known ad/tracker domains, ad paths (`/ads/`, `pagead`, etc.) and scripts
-  before they are downloaded, so banners cost no RAM or traffic. The list is
-  built in; an optional `~/.config/fryvo/adblock.txt` adds one domain or
+  default. The daemon intercepts QtWebEngine network requests and blocks known
+  ad/tracker domains, ad paths (`/ads/`, `pagead`, etc.) and scripts before
+  they are downloaded, so banners cost no RAM or traffic. The built-in list is
+  complemented by the optional `~/.config/fryvo/adblock.txt` with one domain or
   `/path/` per line. The setting is stored in `config.json` and works in
-  private workspaces. Top-level page navigation is never blocked.
+  private workspaces. Top-level navigation to a page is never blocked.
 - **RAM indicator** — `RAM 312M` after the workspace name in the prompt;
-  `/F RAM [ON|OFF|STATUS]` (`/f memory`) shows the combined memory (PSS, so
-  shared pages are counted once; RSS is the fallback) of the daemon and its
-  `QtWebEngineProcess` children, free system memory, and toggles the
-  indicator. Its color is green, yellow below 20% free and red below 10%.
-  `/fi` also reports RAM.
-- **Stop and hard reload** — `/F STOP` (`/ft`) stops page loading,
-  `/F RELOAD HARD`, `/F HARDReload` (`/fu`) and `Ctrl+Shift+R` reload it
-  bypassing the cache. These use the existing page's standard `WebAction`s,
-  so no new windows or renderer processes are created.
-- **Fullscreen** — F11 and the player button on web pages.
-- **Low memory usage** — one renderer process for all workspaces, with
-  GPU/WebGL, spell checking and Chromium background services disabled; a
-  hidden or closed window discards its page (`LifecycleState.Discarded`) and
+  `/F RAM [ON|OFF|STATUS]` (`/f memory`) shows combined memory usage (PSS,
+  shared pages counted once; RSS is the fallback) of the daemon and
+  `QtWebEngineProcess` processes, free system memory, and toggles the
+  indicator. Indicator color: green, yellow below 20% free, red below 10%.
+  `/fi` also shows RAM.
+- **Stop and hard reload** — `/F STOP` (`/ft`) stops loading the current page;
+  `/F RELOAD HARD`, `/F HARDRELOAD` (`/fu`) and `Ctrl+Shift+R` reload bypassing
+  the cache. These use the existing page's standard `WebAction`s — no new
+  windows or renderer processes are created.
+- **Fullscreen** — F11 and page player fullscreen buttons.
+- **Low RAM footprint** — one renderer process for all workspaces, GPU/WebGL
+  disabled by default, Chromium spellcheck and background services disabled;
+  a hidden or closed window discards its page (`LifecycleState.Discarded`) and
   restores it when shown. `Ctrl+C` exits only the terminal; the daemon keeps
-  running. `/F EXIT` closes everything.
+  running, and `/F EXIT` closes everything.
 
 ## Requirements and compatibility
 
-- Linux with a graphical session (X11 or Wayland) is the officially supported
-  platform. The daemon talks to the CLI over a Unix socket.
-- Python 3.10+.
-- PyQt6, PyQt6-WebEngine, prompt_toolkit (installed automatically).
+### Supported systems
+
+- **Linux with a graphical session** (X11 or Wayland) — the officially
+  supported platform. The daemon talks to the CLI through a Unix socket
+  (`~/.local/state/fryvo/fryvo.sock`).
+- **Python 3.10+** with the `venv` module (on Debian/Ubuntu this comes from
+  the `python3-venv` package).
+- **Qt/Chromium system libraries**: X11/XCB, OpenGL/EGL, fontconfig,
+  NSS/NSPR, D-Bus, ALSA (see distro commands below).
+- **Python dependencies** (installed automatically from `requirements.txt`):
+  - `PyQt6>=6.6`
+  - `PyQt6-WebEngine>=6.6`
+  - `prompt_toolkit>=3.0`
 
 FRYVO targets Linux and works on distributions and architectures for which
-`PyQt6-WebEngine` wheels exist (x86_64, aarch64, etc.). No separate build is
-needed: Python, a venv and the system Qt/Chromium libraries are enough.
+`PyQt6-WebEngine` wheels exist (x86_64, aarch64, etc.). No compilation is
+needed: Python, venv and the Qt/Chromium system libraries are enough. The
+first launch requires internet access to download PyQt6/PyQt6-WebEngine
+(large packages, usually several hundred megabytes).
 
 **Windows and macOS are not officially supported.** The code uses a Unix
-socket, the bash script `run.sh` and XDG paths; on Windows this will not work
-without rewriting the IPC layer and the setup script. On macOS the Unix parts
-are theoretically compatible, but the project has not been tested there.
+socket, a bash launcher `run.sh`, and XDG paths; on Windows this would require
+rewriting the IPC and installer. On macOS the Unix part is theoretically
+compatible, but the project has not been tested there.
 
-**Data is not synchronized between devices automatically.** Settings, history
-and profiles are local to each machine. To move bookmarks, use export/import
-(`/fkx marks.json` and `/fki marks.json`) and copy the file to the other
-device by any means. History and settings can be moved manually by copying the
-corresponding directories from the table below.
+**Data is not synchronized automatically between devices.** Settings, history
+and profiles are stored locally on each machine. Use bookmark export/import
+(`/fkx marks.json` and `/fki marks.json`) to move bookmarks; the file can be
+copied to another device by any means. History and settings can be moved
+manually by copying the directories from the table below.
 
-## Installation and running
+### Checking the environment before installing
 
 ```bash
-git clone <repository-url> FRYVO-BROWSER
+python3 --version                  # 3.10 or newer is required
+python3 -m venv --help >/dev/null  # the venv module must be available
+echo "Session: ${XDG_SESSION_TYPE:-unknown}"
+echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
+```
+
+If `python3 -m venv` reports `No module named venv` or
+`ensurepip is not available`, install `python3-venv` (Debian/Ubuntu) or
+`python3`/`python3-pip` (other distributions) — see the commands below.
+
+## Installing from scratch
+
+### Step 1. Download the project
+
+You need either `git` (recommended) or `curl`/`wget` and `unzip`. Choose one
+option.
+
+#### Option A — with Git (recommended)
+
+```bash
+git clone https://github.com/sajfullaevamir83-del/FRYVO-BROWSER.git
 cd FRYVO-BROWSER
+```
+
+If Git is not installed yet:
+
+```bash
+# Debian/Ubuntu
+sudo apt update && sudo apt install -y git
+# Fedora
+sudo dnf install -y git
+# Arch/Manjaro
+sudo pacman -S --needed git
+```
+
+Verify the download:
+
+```bash
+ls -la
+# you should see: run.sh, requirements.txt, pyproject.toml, fryvo/, tests/, README.md
+```
+
+#### Option B — ZIP archive without Git
+
+Download the `main` branch archive from GitHub:
+
+```bash
+curl -L -o FRYVO-BROWSER-main.zip \
+  https://github.com/sajfullaevamir83-del/FRYVO-BROWSER/archive/refs/heads/main.zip
+unzip FRYVO-BROWSER-main.zip
+cd FRYVO-BROWSER-main
+```
+
+Alternatively open https://github.com/sajfullaevamir83-del/FRYVO-BROWSER in a
+browser, click the green **Code → Download ZIP** button and unpack the archive
+manually. After unpacking, the directory is named `FRYVO-BROWSER-main` (or
+whatever you renamed it to).
+
+If `curl` or `unzip` is missing:
+
+```bash
+# Debian/Ubuntu
+sudo apt update && sudo apt install -y curl unzip
+# Fedora
+sudo dnf install -y curl unzip
+# Arch/Manjaro
+sudo pacman -S --needed curl unzip
+```
+
+> A ZIP archive may not preserve the executable bit on `run.sh`. If you get
+> `Permission denied`, run `chmod +x run.sh` or invoke it as `bash run.sh`.
+
+### Step 2. Install system packages
+
+Python dependencies are installed automatically, but QtWebEngine still needs
+a set of system libraries. Typical commands are below; exact package names
+can vary slightly between distribution releases.
+
+#### Ubuntu / Debian / Linux Mint
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv python3-pip git curl unzip
+
+sudo apt install -y \
+  libgl1 libegl1 libfontconfig1 libdbus-1-3 libnss3 libnspr4 \
+  libxkbcommon0 libxkbcommon-x11-0 \
+  libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+  libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-shm0 \
+  libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 \
+  libxcb-glx0 libxcb-dri3-0 libxcb-present0 libxshmfence1 \
+  libxcomposite1 libxdamage1 libxfixes3 libxi6 libxrandr2 libxrender1 \
+  libxtst6 libxcursor1 libasound2
+```
+
+On Ubuntu 24.04+ the ALSA package may be named `libasound2t64`. If `apt`
+reports that `libasound2` cannot be found, replace it with `libasound2t64`
+(or install `sudo apt install -y libasound2t64`). For Wayland sessions,
+`libwayland-client0` and `libwayland-egl1` are usually installed already; if
+no window appears, make sure they are present.
+
+#### Fedora
+
+```bash
+sudo dnf install -y python3 python3-pip python3-virtualenv git curl unzip
+
+sudo dnf install -y \
+  mesa-libGL mesa-libEGL fontconfig dbus-libs nss nspr alsa-lib \
+  libxkbcommon libxkbcommon-x11 \
+  xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms \
+  xcb-util-renderutil xcb-util-wm \
+  libXcomposite libXdamage libXfixes libXi libXrandr libXrender \
+  libXtst libXcursor
+```
+
+#### Arch / Manjaro
+
+```bash
+sudo pacman -S --needed python python-pip git curl unzip
+
+sudo pacman -S --needed \
+  mesa fontconfig dbus nss nspr alsa-lib \
+  libxkbcommon libxkbcommon-x11 \
+  xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms \
+  xcb-util-renderutil xcb-util-wm \
+  libxcomposite libxdamage libxfixes libxi libxrandr libxrender \
+  libxtst libxcursor
+```
+
+#### Other distributions
+
+You need the same library groups: `python3` with `venv`,
+`mesa-libGL`/`libgl1`, `libEGL`, `fontconfig`, `dbus`, `nss`/`nspr`,
+`libxkbcommon` (+ X11), `xcb-util-*`, X11 libraries (`libXcomposite`,
+`libXdamage`, `libXfixes`, `libXi`, `libXrandr`, `libXrender`, `libXtst`,
+`libXcursor`), and `alsa-lib`. On openSUSE, for example:
+
+```bash
+sudo zypper install -y python3 python3-pip python3-virtualenv git curl unzip \
+  libGL1 libEGL1 fontconfig libdbus-1-3 mozilla-nss mozilla-nspr alsa-lib \
+  libxkbcommon0 libxkbcommon-x11-0 xcb-util-cursor xcb-util-image \
+  xcb-util-keysyms xcb-util-renderutil xcb-util-wm \
+  libXcomposite1 libXdamage1 libXfixes3 libXi6 libXrandr2 libXrender1 \
+  libXtst6 libXcursor1
+```
+
+If Qt complains that the `xcb` platform plugin failed to load, find missing
+libraries using the command in the
+[Troubleshooting](#troubleshooting) section.
+
+### Step 3. Run `run.sh`
+
+From the project directory:
+
+```bash
+cd FRYVO-BROWSER     # or cd FRYVO-BROWSER-main for the ZIP archive
 ./run.sh
 ```
 
-On first launch `run.sh` creates a `venv` inside the project and installs the
-dependencies from `requirements.txt`. It can be started from any directory:
-`bash /path/to/FRYVO-BROWSER/run.sh`.
-
-Manual setup:
+If the executable bit was lost:
 
 ```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-PYTHONPATH=. python3 -m fryvo.cli
+chmod +x run.sh
+./run.sh
 ```
+
+What `run.sh` does on first launch:
+
+1. Creates a virtual environment `venv/` inside the project directory (if it
+   does not exist): `python3 -m venv venv`.
+2. Activates `venv/`.
+3. Checks whether `PyQt6.QtWebEngineWidgets` and `prompt_toolkit` can be
+   imported. If not, installs `requirements.txt` via
+   `pip install -r requirements.txt`.
+4. Runs `python3 -m fryvo.cli` with `PYTHONPATH` pointing at the project
+   directory.
+
+On later launches installation is skipped if dependencies are present. The
+script can be run from any directory by absolute or relative path:
+
+```bash
+bash /path/to/FRYVO-BROWSER/run.sh
+```
+
+`run.sh` changes its working directory to its own folder, and user data still
+lives in XDG directories, not next to the script.
+
+On launch you will see the banner, a `Session: main` line, and a prompt like:
+
+```
+fryvo[main] RAM 34.1M>
+```
+
+The `RAM` indicator may be absent if the daemon has not started yet or the
+indicator was disabled with `/f ram off`.
+
+### Manual installation (without `run.sh`)
+
+If you prefer to manage the environment yourself:
+
+```bash
+cd FRYVO-BROWSER
+python3 -m venv venv          # needs python3-venv on Debian/Ubuntu
+source venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+PYTHONPATH="$PWD" python -m fryvo.cli
+```
+
+Later, from this directory:
+
+```bash
+source venv/bin/activate
+PYTHONPATH="$PWD" python -m fryvo.cli
+```
+
+Or install the project as a package into the same environment (provides the
+`fryvo` command):
+
+```bash
+pip install .
+fryvo
+```
+
+For development, an editable install is convenient:
+
+```bash
+pip install -e ".[dev]"
+fryvo
+```
+
+> If you run the daemon/CLI manually, remember that `run.sh` sets
+> `PYTHONPATH` automatically; it is also needed when running
+> `python -m fryvo.cli` without installing the package.
+
+### First launch and smoke test
+
+1. At the FRYVO prompt run:
+
+   ```
+   /fv
+   /fi
+   /fg example.com
+   /fwl
+   ```
+
+   `/fv` prints the version (`FRYVO Browser v0.5.0-beta`), `/fg example.com`
+   opens the browser window, `/fi` shows the active workspace status, and
+   `/fwl` lists workspaces.
+
+2. Return to the terminal (the browser window may take focus — this is
+   normal) and close everything:
+
+   ```
+   /fx
+   ```
+
+   This closes all windows and stops the daemon. `Ctrl+C` in the terminal
+   exits only the CLI; the daemon and open pages keep running until `/fx`.
+
+3. If something did not open, check the log:
+
+   ```bash
+   tail -n 50 ~/.local/state/fryvo/daemon.log
+   ```
+
+### Updating and uninstalling
+
+#### Updating
+
+If the project was cloned with Git:
+
+```bash
+# First stop the old daemon inside FRYVO:
+#   /f exit
+cd FRYVO-BROWSER
+git pull --ff-only origin main
+./run.sh
+```
+
+If you used the ZIP archive, download the fresh archive from the link above
+and unpack it into a new directory (or replace project files except `venv/`
+and user data — user data lives outside the project). Then run `./run.sh`: it
+checks dependencies and installs any new ones.
+
+After updating the code, **you must restart the daemon**: the old
+`fryvo.browser_manager` process keeps running the previously loaded code until
+stopped via `/f exit`. `/f exit` closes all windows and terminates the daemon;
+the next `./run.sh` starts the updated version.
+
+#### Uninstalling
+
+1. Exit FRYVO with `/f exit` (or terminate the daemon if the CLI is already
+   closed).
+2. Remove the project directory including `venv/`:
+
+   ```bash
+   rm -rf /path/to/FRYVO-BROWSER
+   ```
+
+3. To also delete all user data (settings, history, bookmarks, cookies, cache,
+   logs):
+
+   ```bash
+   rm -rf ~/.config/fryvo ~/.local/share/fryvo ~/.local/state/fryvo
+   ```
+
+   **Warning:** this irreversibly deletes history, bookmarks, settings and
+   profiles. Downloaded files in the downloads folder (`~/Downloads` or a
+   localized XDG folder) are not removed — delete them separately if needed.
 
 ## Quick start
 
 | Command | What it does |
 | --- | --- |
-| `example.com` | open an address (URLs are detected automatically; plain text is not searched — use `/fs`) |
+| `example.com` | open an address (URL is auto-detected; plain text is not searched — use `/fs`) |
 | `/fg example.com` | go to an address (`/F GO`) |
 | `/fs query` | search with the current engine; `/fs` without a query enters search mode |
 | `/fb`, `/ff`, `/fr` | back, forward, reload |
-| `/ft`, `/fu`, `/f reload hard` | stop loading; reload bypassing the cache (also `Ctrl+Shift+R`) |
-| `/fbb`, `/f3b`, `/fbr` | chains: back twice, back 3 times, back and reload |
+| `/ft`, `/fu`, `/f reload hard` | stop loading; reload bypassing cache (also `Ctrl+Shift+R`) |
+| `/fbb`, `/f3b`, `/fbr` | chains: back twice, back 3 times, back then reload |
 | `/fn text`, `/f find text` | find text on the page |
 | `/fn next`, `/fn prev`, `/fn clear` | next/previous match, clear highlighting |
 | `/fz in`, `/fz out`, `/fz reset`, `/fz 150` | page zoom (25–500%); also `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | `/fm on`, `/fm off`, `/fm` | page audio: mute, unmute, toggle (also `Ctrl+M`) |
-| `/fa`, `/fa off`, `/fa status`, `/fa reload` | ad blocker: on/off, statistics, reload the user list |
+| `/fa`, `/fa off`, `/fa status`, `/fa reload` | ad blocker: on/off, statistics, reload user list |
 | `/f ram`, `/f ram off`, `/f ram status` | FRYVO and system RAM; prompt indicator |
 | `/fwc study` | create workspace `study` (`/F WORKSPACE CREATE`) |
 | `/fwp` | create a private workspace |
-| `/fwl`, `/fwu study`, `/fwd study` | list, switch to, close a workspace |
+| `/fwl`, `/fwu study`, `/fwd study` | list, switch/wake, close workspace |
 | `/fyl`, `/fyg 3`, `/fyd 3`, `/fyc` | history: list, open #3, delete #3, clear |
 | `/fka example.com Example` | add a bookmark (`/F BOOKMARK ADD`) |
 | `/fkl`, `/fkg 1`, `/fkd 1`, `/fkc` | bookmarks: list, open #1, delete #1, clear |
-| `/fkx marks.json`, `/fki marks.json` | bookmarks: export to a file, import from a file (merge) |
-| `/fdl`, `/fdl all` | downloads: last 20, full history |
-| `/fes ddg` | select an engine (`/F ENGINE SET`) |
+| `/fkx marks.json`, `/fki marks.json` | bookmarks: export to file, import from file (merge) |
+| `/fdl`, `/fdl all` | downloaded files: latest 20, full history |
+| `/fes ddg` | choose engine (`/F ENGINE SET`) |
 | `/fea name https://…?q={q}` | add a custom engine |
-| `/fp` | profile: name, language, sign out of accounts |
-| `/fi` | status: workspace, URL, engine, zoom, audio, window state, RAM, ad block |
+| `/fp` | profile: name, language, sign out |
+| `/fi` | status: workspace, URL, engine, zoom, audio, window state, RAM, ad blocker |
 | `/fv` | FRYVO version |
 | `/fh` | full help |
-| `/fx` | exit |
+| `/fx` | exit (close windows and stop the daemon) |
 
-Tab completes commands and their arguments (workspaces, engines, history
-URLs). Full help with every command form is available via `/fh` inside FRYVO.
+> Do not confuse `/fm` (mute, audio) with `/f memory` (full word, memory).
+> `/f ram` is the short way to show memory.
 
-## Data storage and privacy
+Tab completes commands and their arguments (workspaces, engines, history URLs,
+bookmark numbers). Full help for all command forms is available as `/fh` inside
+FRYVO.
 
-All user data lives outside the project directory, in the home directory,
-following the XDG standard (paths can be overridden with `XDG_CONFIG_HOME`,
+## Command syntax
+
+### Prefix and case
+
+Every command starts with `/f` or `/fryvo` (case-insensitive: `/F` and
+`/Fryvo` work too). The space after `/f` is optional: `/f go example.com`,
+`/fg example.com` and `/F GO example.com` are the same command. Groups accept
+both short letters and full words:
+
+```
+/fwc study          /f workspace create study     /F WORKSPACE CREATE study
+/fes ddg            /f engine set ddg
+/fka example.com    /f bookmark add example.com
+/fyg 2              /f history go 2
+```
+
+### Chains and repeats
+
+Commands without arguments can be chained and repeated numerically:
+
+```
+/fb       back
+/fbb      back twice
+/f3b      back 3 times
+/f10b     back 10 times
+/fbr      back, then reload
+/f2bg example.com   back twice, then go to the address
+```
+
+Rules:
+
+- A command with an argument (`<...>`) must be the last one in a chain.
+- Repeat count is 1..1000; repeating a command with an argument is rejected.
+- An unknown letter or extra argument produces a clear error and the command
+  is not executed.
+
+### Addresses and plain text
+
+- A URL-like string (`example.com`, `localhost:8080`, `192.168.1.1`,
+  `https://…`, `file://…`, `about:blank`) opens directly.
+- Plain text is **not** searched automatically: FRYVO suggests `/fs <query>`.
+  This prevents accidental searches from address typos.
+- A string starting with `/` that is not a valid FRYVO command produces
+  `Invalid command prefix` with a hint.
+
+### Search mode
+
+- `/fs` with no argument enters search mode: the prompt changes to
+  `search[workspace|engine]>`.
+- In this mode any line not starting with `/` is sent to the current search
+  engine.
+- `/f` commands still work (`/fb`, `/fes ddg`, `/fg site.com`).
+- To leave search mode, type a bare `/f` (or `/fryvo`); exiting FRYVO of
+  course ends it too.
+- `/fs query` and `/f search query` perform a one-off search without entering
+  search mode.
+
+### Tab completion and input
+
+- Tab opens the completion menu (no automatic hints while typing): commands,
+  subcommands, workspace names, engines and aliases, URLs from the current
+  workspace history, bookmark numbers, and suitable arguments
+  (`on/off/status`, `hard`, `all`, etc.).
+- Left/right arrows, Backspace/Delete and command history work through
+  `prompt_toolkit` (if installed and output is a terminal) or `readline` in
+  plain mode.
+- Entered commands are saved to input history
+  `~/.local/state/fryvo/history_input` (prompt_toolkit) or
+  `~/.local/state/fryvo/history` (readline). Only the owner can access both
+  files.
+- Colors are enabled only when writing to a real terminal and are disabled by
+  `NO_COLOR=1` or `FRYVO_COLOR=0`.
+
+## Command reference
+
+Full help is always available inside FRYVO via `/fh` (`/f help`).
+
+### Navigation
+
+| Command | Aliases | Description |
+| --- | --- | --- |
+| `/f go <url>` | `/fg`, `/fo`, `/f open` | open a URL in the active workspace |
+| `/f search <query>` | `/fs` | search with the current engine, or enter search mode without a query |
+| `/f back` | `/fb` | back in page history |
+| `/f forward` | `/ff` | forward in page history |
+| `/f reload` | `/fr` | reload the page |
+| `/f reload hard` | `/fu`, `/f hardreload` | reload bypassing HTTP cache (`Ctrl+Shift+R`) |
+| `/f stop` | `/ft` | stop loading the page |
+
+- Back/Forward do not create duplicate history entries; failed loads are not
+  recorded either.
+- `/f go`/`/fg` opens the page in the active workspace; if its window does not
+  exist yet, it is created lazily.
+- Hard reload and stop use the existing page's standard `WebAction`s; no new
+  windows or renderer processes are created.
+
+### Find in page
+
+| Command | Description |
+| --- | --- |
+| `/fn <text>` (`/f find <text>`) | find text, jump to the first match; prints `Match N of M` or `Not found` |
+| `/fn next` | next match |
+| `/fn prev` | previous match |
+| `/fn clear` | remove highlighting and forget the query |
+
+Search uses QtWebEngine's `findText` on the current page. The query stays in
+window memory until `clear` or a new navigation (`/fg`).
+
+### Zoom
+
+| Command | Description |
+| --- | --- |
+| `/fz in` | zoom in by ×1.1 |
+| `/fz out` | zoom out by ÷1.1 |
+| `/fz reset` | reset to 100% |
+| `/fz 150` or `/fz 150%` | set the given percentage; valid range 25–500% (out-of-range values are clamped) |
+
+`Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0` also work in the browser window. Each
+normal workspace's zoom is saved to `~/.local/state/fryvo/workspaces.json` and
+restored on the next launch. `/fi` shows the current value.
+
+### Page audio
+
+| Command | Description |
+| --- | --- |
+| `/fm` or `/fm toggle` | toggle audio |
+| `/fm on` | mute the page |
+| `/fm off` | unmute the page |
+
+`Ctrl+M` also works. Synonyms `true/false`, `mute/unmute`, `1/0` are accepted.
+Mute state lives on the existing page (`audioMuted`) and is persisted for
+normal workspaces across restarts. For a workspace that is not open yet the
+command returns `No open window for workspace '…'`.
+
+### User profile
+
+| Command | Description |
+| --- | --- |
+| `/fp` (`/f profile`) | show the profile card: name, language, engine |
+| `/fp set name <name>` | change the name (up to 32 characters, whitespace normalized) |
+| `/fp set lang <code>` | page language: `ru`, `en`, `ky`, `kk`, `uk`, `de`, `fr`, `es`, `tr`, `ru-RU`, etc.; `auto`/`default`/`off` = system default |
+| `/fp logout` | sign out of all accounts in the shared profile |
+
+`set lang` immediately updates `Accept-Language` on the shared profile and all
+open private profiles and reloads open `http/https` pages — no restart needed.
+Language codes are normalized (`ru_ru` → `ru-RU`). Logout clears cookies, HTTP
+cache and visited links of the shared profile; some sites may also store data
+in local storage/IndexedDB, which the CLI warns about. The profile is stored in
+`~/.config/fryvo/profile.json`.
+
+### Ad blocker
+
+| Command | Description |
+| --- | --- |
+| `/fa` or `/fa status` | show state, blocked requests since daemon start, and rule count |
+| `/fa on` | enable blocking (saved in `config.json`) |
+| `/fa off` | disable blocking (saved in `config.json`) |
+| `/fa reload` | re-read the user rules file without restarting |
+
+- Enabled by default; works in private workspaces too.
+- The built-in list covers popular ad/tracker domains, ad path segments
+  (`/ads/`, `pagead`, `adserver`, …), typical ad scripts and query parameters.
+- Optional file `~/.config/fryvo/adblock.txt`: one entry per line — a domain
+  (`ads.example.com`) or a path fragment (`/ads/`). Blank lines and lines
+  starting with `#` or `!` are ignored. Hosts format (`0.0.0.0 domain`) and
+  `||domain^` entries are supported. User rules are **added** to the built-in
+  list; built-in rules can only be disabled entirely via `/fa off`.
+- Main-frame navigation is never blocked so you can always open a site
+  manually.
+- The blocked counter lives in daemon memory, resets on daemon restart and is
+  not persisted.
+
+### Workspaces
+
+Workspaces are named browser windows with their own page and their own
+history. Normal workspaces share one profile (shared cookies and logins);
+private workspaces are isolated.
+
+| Command | Description |
+| --- | --- |
+| `/fwc <name> [PRIVATE]` (`/f workspace create`) | create a workspace; normal without `PRIVATE`, private with `PRIVATE` |
+| `/fwp [name]` (`/f workspace private`) | create a private workspace; without a name, `private1`, `private2`, … are chosen automatically |
+| `/fwl` (`/f workspace list`) | list workspaces |
+| `/fwu <name>` (`/f workspace use`) | switch to a workspace, show/wake its window |
+| `/fwd <name>` (`/f workspace close`) | close a workspace (the active one can be closed too) |
+
+Workspace names: Latin letters, digits, `-` and `_` (`study`, `work-2`).
+Spaces and non-ASCII letters are not allowed. The old `/f session …` command
+name remains as a synonym of `/f workspace …`.
+
+How it works:
+
+- **Lazy creation.** `/fwc` and `/fwp` only register the workspace in config
+  and CLI memory. The Qt window and `QWebEnginePage` are created on first
+  `/fwu`, `/fg`, or another action that needs a window. A created but unopened
+  workspace therefore holds no renderer memory.
+- **Sleeping workspaces.** Closing a normal workspace window (window close
+  button or `/fwd <name>`) does not remove the workspace: its page switches to
+  `LifecycleState.Discarded`, the window hides, and the renderer frees memory.
+  `/fwl` keeps showing it with `(sleeping)`, `/fi` shows
+  `Window: sleeping (page discarded)`, and `/fwu <name>` wakes the page. The
+  last URL, zoom and mute state are restored on the next launch.
+- **Closing the active workspace.** The CLI automatically switches to another
+  workspace (preferring the last normal one). The last normal workspace cannot
+  disappear: if you close it, an empty `main` is recreated in its place.
+- **Private workspaces.** Each private workspace has its own
+  `QWebEngineProfile` with no name and no disk paths: cookies and cache live
+  only in memory. Private workspaces keep no history, do not persist URL/zoom/
+  mute, are not written to `config.json`, and do not show up in history
+  completion. The prompt marks them `fryvo[private:name]>`. Closing a private
+  workspace window (window close button or `/fwd`) immediately deletes the
+  window, page, and profile — cookies/cache are wiped; the name remains in the
+  current CLI and reopening starts a clean profile. After the daemon stops
+  (`/fx`), private workspaces disappear completely. A closed private profile
+  leaves no traces on disk; a downloaded file is saved to the downloads folder
+  but not added to `/fdl`.
+- **Shared profile.** Normal workspaces share cookies, logins and cache in
+  `~/.local/state/fryvo/profiles/default/`, but have separate pages, browser
+  history and saved window state. The shared profile is never private.
+
+### History
+
+History is kept per normal workspace; private workspaces keep none.
+
+| Command | Description |
+| --- | --- |
+| `/fyl [all]` (`/f history list`) | latest 20 entries of the current workspace; `all` — full history of all workspaces without limits |
+| `/fyg <number>` (`/f history go`) | open an entry by number (does not duplicate it in history) |
+| `/fyd <number> [workspace]` (`/f history del`) | delete an entry; workspace can be given for a closed/different workspace |
+| `/fyc [name\|all]` (`/f history clear`) | clear history of the current workspace, a named workspace, or all (`all`) |
+
+Numbering starts at 1; entries are listed oldest first (newest at the bottom).
+Up to 500 entries per workspace are kept; oldest are dropped when full. Only
+successful `http/https` loads are recorded, including in-page link navigation
+(SPA navigations are covered too), but not Back/Forward or failed loads.
+Consecutive identical URLs are not duplicated. History file:
+`~/.local/share/fryvo/profiles/default/history.json`.
+
+### Bookmarks
+
+One shared numbered list for all workspaces, stored in
+`~/.local/share/fryvo/profiles/default/bookmarks.json` and read only by the
+CLI (the daemon and QtWebEngine know nothing about bookmarks).
+
+| Command | Description |
+| --- | --- |
+| `/fka <url> [title]` (`/f bookmark add`) | add a bookmark; if the URL exists, its title is updated (when non-empty) |
+| `/fkl` (`/f bookmark list`) | show the numbered list |
+| `/fkg <number>` (`/f bookmark go`) | open a bookmark by number in the active workspace |
+| `/fkd <number>` (`/f bookmark del`) | delete a bookmark |
+| `/fkc` (`/f bookmark clear`) | clear all bookmarks |
+| `/fkx [file]` (`/f bookmark export`) | export to a JSON file; default `~/fryvo-bookmarks.json` |
+| `/fki <file>` (`/f bookmark import`) | import a JSON file and merge with the current list |
+
+- Maximum 500 bookmarks.
+- URLs are normalized (`example.com` → `http://example.com`); titles collapse
+  extra whitespace.
+- Export writes a JSON array `[{"url": "...", "title": "..."}]` atomically
+  with `0600` permissions. The parent directory must exist; pointing to a
+  missing directory fails with `failed to write`. An empty list is exported as
+  `[]`.
+- Import validates every entry, skips invalid ones, updates titles of existing
+  bookmarks, reports added/updated/duplicates/invalid counts and enforces the
+  500 limit.
+- A file exported on one machine can be moved to another and imported with
+  `/fki marks.json` — this is the supported way to transfer bookmarks.
+
+### Downloads
+
+The daemon maintains the list in
+`~/.local/share/fryvo/profiles/default/downloads.json`, so downloads are
+visible from any workspace and any terminal.
+
+| Command | Description |
+| --- | --- |
+| `/fdl` (`/f download list`) | latest 20 downloads, newest first |
+| `/fdl all` | full history (up to 500 entries) |
+
+Line format: state marker, time, path (home directory shortened to `~`), file
+size on disk (if the file exists), and source URL.
+
+- `✓` — completed; if the file was removed manually, `(file missing)` is shown.
+- `…` — downloading in progress.
+- `✗` — cancelled.
+- `⚠` — interrupted.
+- `·` — unknown state.
+
+Files are saved to the system downloads folder (`QStandardPaths.DownloadLocation`;
+usually `~/Downloads`, but with localized XDG paths it may be e.g.
+`~/Загрузки`). Existing files are never overwritten: ` (1)`, ` (2)`, etc. is
+appended to the name. Private downloads are saved to disk but not recorded in
+`downloads.json` and do not expose the URL in the log (the log may contain the
+file name only). Entries beyond the last 500 are dropped.
+
+### Web search engines
+
+| Command | Description |
+| --- | --- |
+| `/fel` (`/f engine list`) | list engines; the active one is marked `●` |
+| `/fes <name>` (`/f engine set`) | choose the default engine |
+| `/fea <name> <template>` (`/f engine add`) | add or override an engine; template must contain `{q}` |
+| `/fed <name>` (`/f engine del`) | remove an engine (built-ins can be removed too) |
+
+Built-in engines:
+
+| Name | Template | Alias |
+| --- | --- | --- |
+| `google` | `https://www.google.com/search?q={q}` | `g` |
+| `duckduckgo` | `https://duckduckgo.com/?q={q}` | `ddg` |
+| `bing` | `https://www.bing.com/search?q={q}` | `b` |
+| `yandex` | `https://yandex.com/search/?text={q}` | `y` |
+
+- Engine name: `[a-z0-9][a-z0-9_-]*`; alias names (`ddg`, `g`, `b`, `y`) are
+  reserved.
+- The query is URL-encoded and substituted for `{q}`.
+- The active engine cannot be removed — switch to another one first.
+- Custom engines, overrides of built-ins, removed built-ins and the selected
+  engine are saved in `config.json` (key `engines`). If the config is empty/
+  corrupted or all engines were removed, the built-in presets are restored so
+  the browser never lacks search.
+- Example: `/fea startpage https://www.startpage.com/sp/search?query={q}`.
+
+### RAM indicator
+
+| Command | Description |
+| --- | --- |
+| `/f ram` or `/f memory` | show FRYVO memory (PSS/RSS) and free system memory |
+| `/f ram on` / `/f ram off` | enable/disable the prompt indicator (saved in `config.json`) |
+| `/f ram status` | same as `/f ram` |
+
+The indicator appears in the prompt after the workspace name:
+`fryvo[main] RAM 312M>`. It sums PSS of the daemon and `QtWebEngineProcess`
+processes in its session (shared pages counted once; RSS is used if
+`smaps_rollup` is unavailable). Color depends on the free system memory ratio:
+green, yellow below 20%, red below 10%. Values are cached for one second to
+avoid scanning `/proc` on every keypress. `/fi` also prints RAM and system
+memory. The indicator is enabled by default; `/f ram off` only hides it and
+does not affect browsing.
+
+### System commands
+
+| Command | Description |
+| --- | --- |
+| `/fi` (`/f status`) | active workspace state: title, URL, engine, zoom, audio, window/sleep, RAM, system, ad blocker, load error |
+| `/fh` (`/f help`) | full command help |
+| `/fv` (`/f version`) | FRYVO version |
+| `/fx` (`/f exit`) | close all windows and stop the daemon (exits FRYVO) |
+
+`Ctrl+C` in the terminal exits only the CLI; the daemon and windows keep
+running. This lets you close the terminal and reconnect to the same daemon by
+starting the CLI again. `/f exit` (`/fx`) stops everything.
+
+### Browser window hotkeys
+
+| Keys | Action |
+| --- | --- |
+| `F11` | toggle window fullscreen |
+| `Ctrl++`, `Ctrl+=` | zoom in |
+| `Ctrl+-` | zoom out |
+| `Ctrl+0` | reset zoom to 100% |
+| `Ctrl+Shift+R` | reload bypassing cache |
+| `Ctrl+M` | toggle page audio (mute/unmute) |
+
+Page fullscreen buttons (video players) and site fullscreen requests are
+supported too. Requests for geolocation, camera, microphone and other
+permissions are denied by default (there is no confirmation dialog in a
+terminal); the denial is logged in `daemon.log`.
+
+## Where data lives and how privacy is protected
+
+All user data lives outside the project directory — in the home directory,
+following XDG (paths can be overridden with `XDG_CONFIG_HOME`,
 `XDG_DATA_HOME`, `XDG_STATE_HOME`). The repository contains no history,
 cookies or profiles: `git status` stays clean, and `.gitignore` additionally
 excludes temporary files, locks and exported bookmarks.
 
 | What | Where |
 | --- | --- |
-| Settings (workspaces, engines) | `~/.config/fryvo/config.json` |
+| Settings (workspaces, active workspace, engines, adblock, RAM indicator) | `~/.config/fryvo/config.json` |
 | User profile (name, language) | `~/.config/fryvo/profile.json` |
 | Optional ad blocker list | `~/.config/fryvo/adblock.txt` |
 | Browsing history | `~/.local/share/fryvo/profiles/default/history.json` |
 | Bookmarks | `~/.local/share/fryvo/profiles/default/bookmarks.json` |
 | Downloads list | `~/.local/share/fryvo/profiles/default/downloads.json` |
-| Workspace state (page, zoom, audio) | `~/.local/state/fryvo/workspaces.json` |
+| Workspace state (URL, title, zoom, mute) | `~/.local/state/fryvo/workspaces.json` |
 | Cookies, cache, Qt profile | `~/.local/state/fryvo/profiles/default/` |
-| Socket, logs, input history | `~/.local/state/fryvo/` |
-| Downloaded files | system downloads folder, usually `~/Downloads` |
+| CLI↔daemon Unix socket | `~/.local/state/fryvo/fryvo.sock` |
+| Daemon log (rotation 3×1 MiB) | `~/.local/state/fryvo/daemon.log` |
+| Single-daemon lock (PID) | `~/.local/state/fryvo/daemon.lock` |
+| CLI input history | `~/.local/state/fryvo/history_input` (prompt_toolkit) and/or `~/.local/state/fryvo/history` (readline) |
+| Downloaded files | system downloads folder (usually `~/Downloads`) |
 
-On Linux, files containing settings, history, bookmarks, the downloads list
-and input history are created with `0600` permissions (owner only), and data
+If `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` are set, the
+corresponding paths are inside them (`$XDG_CONFIG_HOME/fryvo`,
+`$XDG_DATA_HOME/fryvo`, `$XDG_STATE_HOME/fryvo`).
+
+### Permissions
+
+On Linux settings, profile, history, bookmarks, downloads list, workspace
+state and input history files are created with `0600` (owner only), and data
 directories with `0700`. The daemon socket and `daemon.log` are also
-owner-only. Permissions are set when a file is created; if you changed them
-manually or copied directories from another machine, verify them yourself.
+owner-only. Permissions are set on creation/write; if you changed them manually
+or moved directories from another machine, check them yourself:
 
-Private workspaces do not write history, do not save page state to disk and
-are not added to the config. Their cookies and cache live only in memory and
-disappear on exit. Files downloaded there remain in the downloads folder
-(that is an explicit user action), but they are not added to the shared
-`/fdl` list.
+```bash
+ls -ld ~/.config/fryvo ~/.local/share/fryvo ~/.local/state/fryvo
+ls -l ~/.config/fryvo ~/.local/share/fryvo/profiles/default ~/.local/state/fryvo
+```
+
+### Private workspaces
+
+Private workspaces do not write history, do not save page state, zoom or mute
+to disk, and are not written to `config.json`. Their cookies and cache live
+only in the in-memory Qt profile and disappear when the window closes or the
+daemon stops. Files downloaded there stay in the downloads folder (an explicit
+user action) but are not added to `/fdl`. Private page URLs are not written to
+history or regular `daemon.log` messages; permission denials for private pages
+are logged without the origin.
+
+Important: a private workspace is isolated from the shared profile, but it is
+**not** an anonymizer/VPN. Sites still see your IP address, and your ISP/local
+network still sees connections. FRYVO's private mode hides local traces
+(cookies, cache, history) and nothing more.
+
+### Moving data and backups
+
+- **Bookmarks:** `/fkx marks.json` on the old device, transfer the file,
+  `/fki marks.json` on the new one.
+- **History, settings, workspaces:** copy the needed files from the table
+  above while FRYVO is stopped (`/f exit`) to avoid an inconsistent copy.
+- **Cookies/logins:** live in `~/.local/state/fryvo/profiles/default/`. Copy
+  the whole directory only when the daemon is stopped; avoid transferring a
+  profile between different users/machines unless necessary.
+- There is no automatic sync between devices — everything is local.
+
+### Reset and cleanup
+
+Stop FRYVO with `/f exit` before touching files. Then delete selectively:
+
+```bash
+# reset workspace/engine settings
+rm ~/.config/fryvo/config.json
+# reset profile (name/language)
+rm ~/.config/fryvo/profile.json
+# clear history (all workspaces)
+rm ~/.local/share/fryvo/profiles/default/history.json
+# clear bookmarks
+rm ~/.local/share/fryvo/profiles/default/bookmarks.json
+# clear downloads list
+rm ~/.local/share/fryvo/profiles/default/downloads.json
+# forget window state (URL/zoom/mute)
+rm ~/.local/state/fryvo/workspaces.json
+# delete Qt profile cookies/cache/logins
+rm -rf ~/.local/state/fryvo/profiles/default
+```
+
+Full reset of all data (except downloaded files):
+
+```bash
+rm -rf ~/.config/fryvo ~/.local/share/fryvo ~/.local/state/fryvo
+```
+
+If a history/bookmarks/downloads file is corrupted, FRYVO does not silently
+overwrite it; it moves it aside with a `.bad` suffix and starts empty. Such
+files can be removed manually.
 
 ## Architecture
 
 ```
 terminal (fryvo.cli)
   │  CommandParser, SessionManager, HistoryManager, ...
-  │  JSON requests over the Unix socket ~/.local/state/fryvo/fryvo.sock
+  │  JSON requests over Unix socket ~/.local/state/fryvo/fryvo.sock
   ▼
 daemon (fryvo.browser_manager, PyQt6 + QtWebEngine)
   │  IPCBridge marshals calls onto the Qt main thread
@@ -218,44 +979,307 @@ SessionWindow windows (one per workspace)
 - `fryvo/cli.py` — CLI entry point, daemon startup/check, input.
 - `fryvo/browser_manager.py` — Qt daemon: windows, profiles, navigation, IPC.
 - `fryvo/core/command_parser.py` — command execution.
-- `fryvo/core/cmdparse.py` — vim-like line parsing (`/f3b` → `back ×3`).
+- `fryvo/core/cmdparse.py` — vim-like line parser (`/f3b` → `back ×3`).
 - `fryvo/core/completion.py` — pure Tab completion (`complete(line, cursor, ctx)`).
-- `fryvo/core/inputline.py` — input highlighting, hints and the completion menu (prompt_toolkit).
-- `fryvo/core/ipc.py` — Unix socket between the CLI and the daemon.
+- `fryvo/core/inputline.py` — input highlighting, suggestions and completion menu (prompt_toolkit).
+- `fryvo/core/ipc.py` — Unix socket between CLI and daemon.
 - `fryvo/core/session_manager.py` — workspaces.
 - `fryvo/core/url_detect.py` — URL detection and normalization.
 - `fryvo/core/lock.py` — file locks (flock) for the daemon and config.
 - `fryvo/core/adblock.py` — ad blocker rules and thread-safe state;
-  `memory.py` — `/proc` memory snapshot for the indicator; `render.py` —
-  Chromium flags and software/hardware rendering selection.
+  `memory.py` — RAM snapshot from `/proc` for the indicator;
+  `render.py` — Chromium flags and software/hardware rendering selection.
 - `fryvo/core/search_engines.py`, `history_manager.py`, `bookmarks.py`,
   `downloads.py`, `profile.py`, `config.py`, `paths.py`, `colors.py` — search,
-  history, bookmarks, downloads, profile, settings, paths, colors.
+  history, bookmarks, downloads, profile, settings, paths, styling.
+
+CLI and daemon are separate processes. On startup the CLI checks the socket:
+if a live daemon does not answer `ping`, the stale socket is removed and a new
+daemon is launched (`python3 -m fryvo.browser_manager` with rendering flags).
+The daemon holds the `daemon.lock` file lock, so only one instance runs at a
+time; multiple CLI terminals can control one daemon. All Qt-object access from
+the IPC thread is marshalled to the main thread via `IPCBridge`; requests are
+size-limited (1 MiB) and connections have timeouts so a stuck client does not
+block other commands.
+
+## RAM, performance and rendering
+
+FRYVO is optimized for low memory usage:
+
+- **One renderer process** for all workspaces: Chromium flags
+  `--renderer-process-limit=1 --process-per-site` and JS heap limit
+  `--js-flags=--max-old-space-size=256`.
+- **Unneeded services disabled**: background networking, component updates,
+  sync, extensions, translate, MediaRouter, optimization hints, spellcheck and
+  profile push service.
+- **WebGL, Accelerated 2D Canvas, DNS prefetch and hyperlink auditing are
+  disabled**, and hardware GPU is off by default (see below).
+- **Lazy window creation**: `/fwc` alone does not create a `QWebEnginePage`;
+  the window and page appear on first use/navigation.
+- **Sleeping workspaces**: hiding or closing a normal window switches the page
+  to `LifecycleState.Discarded`; the renderer frees memory. Reopening/`/fwu`
+  brings the page back.
+- **CLI keeps bookmarks and downloads out of memory**: they are read only when
+  the corresponding command runs. History is reloaded from disk for operations,
+  and config transactions re-read `config.json` under a lock.
+- **PSS indicator**: shared libraries are not double-counted in the combined
+  memory of the daemon and `QtWebEngineProcess`.
+
+### Software and hardware rendering
+
+**Software rendering is used by default**: `cli.py` starts QtWebEngine with
+`--disable-gpu`, `--disable-gpu-compositing`, `--disable-software-rasterizer`
+and `LIBGL_ALWAYS_SOFTWARE=1`. This is for stability on hybrid graphics
+(Intel/AMD + NVIDIA) and in virtual machines, where QtWebEngine's hardware GPU
+context sometimes causes artifacts or hangs.
+
+If hardware GPU works reliably on your machine and you want to enable it, set
+`FRYVO_GPU=1` **before starting** `run.sh`/`fryvo`, after stopping the old
+daemon with `/f exit`:
+
+```bash
+/f exit        # in the CLI, if the daemon is already running
+FRYVO_GPU=1 ./run.sh
+```
+
+In hardware mode `--disable-gpu`, `--disable-gpu-compositing`,
+`--disable-software-rasterizer` and `LIBGL_ALWAYS_SOFTWARE` are removed; the
+other low-memory flags remain. Values `1`, `true`, `yes`, `on`
+(case-insensitive) enable GPU; anything else (including `0`, `false`, `no`,
+`auto`) selects software mode. If you see artifacts, a black window or hangs,
+unset `FRYVO_GPU` and restart FRYVO. The variable applies only to a newly
+started daemon: changing it while the old daemon is running has no effect.
+Any user-set `QTWEBENGINE_CHROMIUM_FLAGS` is overwritten by the selected flag
+set when launched through the CLI (`fryvo/core/render.py`).
+
+## Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `FRYVO_GPU=1` (or `true`/`yes`/`on`) | enable hardware rendering instead of software (daemon restart required) |
+| `XDG_CONFIG_HOME` | base config directory (default `~/.config`); FRYVO uses `$XDG_CONFIG_HOME/fryvo` |
+| `XDG_DATA_HOME` | base data directory (default `~/.local/share`); FRYVO uses `$XDG_DATA_HOME/fryvo` |
+| `XDG_STATE_HOME` | base state directory (default `~/.local/state`); FRYVO uses `$XDG_STATE_HOME/fryvo` |
+| `NO_COLOR=1` | disable colors in output and highlighting |
+| `FRYVO_COLOR=0` | same as `NO_COLOR` (FRYVO-specific) |
+| `TERM=dumb` | colorless terminal; colors are disabled automatically |
+| `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE` | regular Linux graphical session variables; Qt needs them to open a window |
+| `QT_QPA_PLATFORM=offscreen` | for tests/headless runs only (see development section); do not set it for real use |
+
+Colors are also disabled automatically when stdout is not a terminal (for
+example redirected to a file or pipe). With colors disabled, `prompt_toolkit`
+input is not used; plain `input()`/`readline` remains.
 
 ## Troubleshooting
 
-Check the daemon log: `~/.local/state/fryvo/daemon.log`. On a failed start the
-CLI prints the last lines from it. A common cause on hybrid graphics is a
-problematic GPU driver; by default `cli.py` starts QtWebEngine with software
-rendering. If GPU acceleration is stable on your machine, hardware mode can
-be enabled with `FRYVO_GPU=1` (after `/F EXIT` and a fresh start): it removes
-`--disable-gpu` and `LIBGL_ALWAYS_SOFTWARE`. If you see artifacts or hangs,
-go back to software mode (unset `FRYVO_GPU`).
+### `Error: Failed to start Browser Manager Daemon`
 
-A stale socket left after a daemon crash can be removed manually:
-`rm ~/.local/state/fryvo/fryvo.sock` (the CLI also does this on the next
-start).
-
-## Development
+The CLI prints the last lines of `~/.local/state/fryvo/daemon.log`. Inspect the
+full log:
 
 ```bash
-./venv/bin/pip install pytest
-./venv/bin/python -m pytest
+tail -n 50 ~/.local/state/fryvo/daemon.log
 ```
 
-Qt behavior (find in page, zoom, bookmarks, downloads, audio, STOP, hard
-reload, ad blocking and memory usage) is additionally verified by offscreen
-scripts without a real display:
+Common causes:
+
+1. **Missing Python/Qt system libraries.** Check imports:
+
+   ```bash
+   ./venv/bin/python -c "import PyQt6.QtWebEngineWidgets, prompt_toolkit; print('ok')"
+   ```
+
+   If you get `ModuleNotFoundError`, reinstall dependencies:
+
+   ```bash
+   rm -rf venv
+   ./run.sh
+   ```
+
+   (Removing `venv` is safe: user data lives outside the project.)
+
+2. **Missing system library for Qt.** A typical log message:
+   `qt.qpa.plugin: Could not load the Qt platform plugin "xcb" ...` or
+   `libxcb-cursor.so.0: cannot open shared object file`. Install the XCB/GL
+   packages from the installation section. Find the exact missing libraries:
+
+   ```bash
+   PLUGIN="$(./venv/bin/python -c 'import PyQt6, pathlib; print(pathlib.Path(PyQt6.__file__).parent / "Qt6" / "plugins" / "platforms" / "libqxcb.so")')"
+   echo "$PLUGIN"
+   ldd "$PLUGIN" | grep "not found"
+   ```
+
+   Lines containing `not found` identify the missing packages.
+
+3. **No graphical session.** If `DISPLAY` and `WAYLAND_DISPLAY` are empty
+   (SSH without X11 forwarding, console without `startx`/Wayland), no window
+   can open. Run FRYVO from a graphical session or configure X11/Wayland
+   forwarding. Offscreen tests exist for headless checks (development
+   section), but a real browser is not usable in that mode.
+
+4. **Very slow first launch.** Downloading PyQt6-WebEngine and the first
+   QtWebEngine initialization can take time; wait for dependency installation
+   and startup to finish. If the CLI did not see the daemon within 5 seconds,
+   check whether the daemon actually started using the log; re-running
+   `./run.sh` will connect to the already running daemon.
+
+### Stale socket after a crash
+
+If the daemon was killed (`kill -9`, power loss), a socket may remain in
+`~/.local/state/fryvo/` with nobody answering. On the next launch the CLI
+checks `ping`, removes the dead socket and starts a new daemon. Manually (with
+FRYVO stopped):
+
+```bash
+rm -f ~/.local/state/fryvo/fryvo.sock
+```
+
+Do not delete `daemon.lock` while a live daemon is running — that could allow
+a second instance to start. If the daemon is definitely not running, it can be
+removed too.
+
+### Vulkan/GLX warnings in the log
+
+In headless/offscreen tests and on some systems without hardware GL you may
+see lines such as:
+
+```
+This plugin does not support createPlatformVulkanInstance
+QVulkanInstance: Failed to initialize Vulkan
+GLX: No XCB Connection.
+```
+
+In software mode these are usually harmless: Chromium renders through
+software. If the window really opens and pages render, ignore the warnings. If
+the window is black/empty, check the GL/XCB system libraries and make sure
+software mode is used (no `FRYVO_GPU`).
+
+### Window does not appear on Wayland
+
+FRYVO/Qt may use XWayland or native Wayland. If the process is alive but no
+window appears, try launching with the explicit X11 platform plugin (with
+XWayland/X11 installed):
+
+```bash
+QT_QPA_PLATFORM=xcb ./run.sh
+```
+
+(If `DISPLAY` is not set in a Wayland session, XWayland usually sets it
+automatically; check `echo $DISPLAY`.) For native Wayland you can try
+`QT_QPA_PLATFORM=wayland`, but stability depends on the Qt version and
+compositor.
+
+### Daemon does not stop or processes remain
+
+Inside FRYVO run `/f exit` (`/fx`). It closes all windows and calls
+`app.quit()`. `Ctrl+C` in the terminal exits only the CLI — that is expected
+behavior, not a hang. If the CLI is already closed but the daemon remains, find
+and terminate it:
+
+```bash
+pgrep -af fryvo.browser_manager
+pkill -f fryvo.browser_manager
+```
+
+After a crash remove the stale socket if necessary (see above).
+
+### Page does not load / load error
+
+`/fi` shows `Error: failed to load <url>` if the last load failed. Check the
+URL, network, DNS, proxy/VPN. The ad blocker never blocks main-frame
+navigation, but it can block individual scripts/frames of a page; if a site is
+broken by blocking, try `/fa off`, reload the page, then re-enable `/fa on` if
+desired. User rules can be re-read with `/fa reload`.
+
+### Audio, clipboard, downloads or login do not work
+
+- **Audio:** check `/fi` (the `Audio: muted` line) and `/fm off`. System audio
+  must work in a normal browser/player; QtWebEngine needs `alsa-lib` from the
+  dependencies section.
+- **Downloads:** files are saved to the system downloads folder (usually
+  `~/Downloads`). Check `/fdl` and folder permissions. If a file with that name
+  already exists, `name (1).ext` is created; existing files are never
+  overwritten. In a private workspace the file is saved but intentionally does
+  not appear in `/fdl`.
+- **Login:** normal workspaces use the shared profile
+  `~/.local/state/fryvo/profiles/default/`. If the profile is corrupted or you
+  want a fresh start, stop FRYVO (`/fx`) and remove that directory. Private
+  workspaces do not see shared-profile logins.
+- **Language change did not apply:** `/fp set lang ru` updates the language
+  and reloads open `http/https` pages. If the daemon was unavailable, the CLI
+  suggests restarting FRYVO. Static/already-loaded pages may still need a
+  normal reload `/fr`.
+
+### Bookmarks/export do not work
+
+Check permissions on `~/.local/share/fryvo/profiles/default/` and free disk
+space. For `/fkx /missing/dir/marks.json` create the directory first
+(`mkdir -p`) — export does not create intermediate directories. If
+`bookmarks.json` is corrupted it is moved aside as `bookmarks.json.bad`; you
+can repair the old file manually or import bookmarks again via `/fki`.
+
+### History or saved state is missing
+
+History is recorded only for successful `http/https` loads in normal
+workspaces; private workspaces keep none. Window state (`workspaces.json`) is
+saved for normal workspaces; if the state directory is not writable, the
+browser does not crash but state is not saved. Check permissions and the
+daemon log.
+
+### Multiple terminals at once
+
+Multiple CLIs can connect to one daemon. Config, history, bookmarks and the
+downloads list are protected by file locks (flock) and atomic file replacement,
+so changes from different terminals should not clobber each other. Private
+workspaces live only in the memory of a specific CLI process: they will not
+appear in another terminal's workspace list (although the daemon may keep
+their windows until `/f exit`).
+
+## Development and tests
+
+Project layout:
+
+```
+run.sh                  launcher: venv, dependencies, fryvo.cli
+requirements.txt        runtime dependencies (PyQt6, PyQt6-WebEngine, prompt_toolkit)
+pyproject.toml          package metadata, `fryvo` console script, pytest config
+fryvo/
+  cli.py                CLI, daemon startup, input
+  browser_manager.py    Qt daemon (windows, profiles, IPC, downloads, window lifecycle)
+  core/
+    command_parser.py   commands and help
+    cmdparse.py         vim-like command parsing
+    completion.py       Tab completion
+    inputline.py        prompt_toolkit input
+    ipc.py              Unix socket
+    session_manager.py  workspaces
+    history_manager.py  history
+    bookmarks.py        bookmarks
+    downloads.py        downloads list
+    profile.py          user profile
+    search_engines.py   search engines
+    adblock.py          ad blocker
+    memory.py           memory from /proc
+    render.py           Chromium/GPU flags
+    config.py           config.json with flock
+    paths.py            XDG paths
+    lock.py             flock
+    colors.py           colors and highlighting
+    url_detect.py       URL detection
+tests/                  pytest tests and offscreen scripts
+```
+
+Install dev dependencies and run unit tests:
+
+```bash
+source venv/bin/activate
+pip install pytest          # or pip install -e ".[dev]"
+python -m pytest -q
+```
+
+Qt logic (find in page, zoom, bookmarks, downloads, audio, STOP, hard reload,
+ad blocker, sleeping windows and RAM usage) is additionally covered by
+offscreen scripts without a real display:
 
 ```bash
 QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox" \
@@ -268,21 +1292,35 @@ QT_QPA_PLATFORM=offscreen QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox
 
 `offscreen_features.py` starts a local HTTP server and verifies the whole
 CLI → IPC → window chain: bookmarks (`/fka`, `/fkl`, `/fkg`, `/fkd`, `/fkc`),
-their export/import (`/fkx`, `/fki`), a real file download and its appearance
-in `/fdl`, audio (`/fm on|off|toggle`, `/fi`), `/ft` on a genuinely slow load,
-`/f reload hard` (the server receives a `no-cache` request and serves a new
-page version), and that the number of windows/`QtWebEngineProcess` processes
-does not grow while daemon RSS stays within a few MiB. `offscreen_zoom.py`
-additionally checks that workspace zoom and mute state are written to
-`workspaces.json` and restored from disk by a new window.
+bookmark export/import (`/fkx`, `/fki`), file download and its appearance in
+`/fdl`, audio (`/fm on|off|toggle`, `/fi`), `/ft` on a real slow load,
+`/f reload hard` (the server receives a `no-cache` request and a new page
+version), sleeping workspaces, and that window/`QtWebEngineProcess` counts do
+not grow and daemon RSS stays within a few MiB. `offscreen_zoom.py` also checks
+that workspace zoom and audio are written to `workspaces.json` and restored by
+a new window. `offscreen_find.py` checks find-in-page
+(`next`/`prev`/`clear`).
 
-GPL v3 license headers are added by the `add_license_header.py` script.
+Useful pre-commit checks:
 
-## License
+```bash
+./venv/bin/python -m compileall -q fryvo tests
+bash -n run.sh
+```
+
+GPL v3 license headers are inserted by `add_license_header.py` (run from the
+repository root; without an argument it prints usage). The project version is
+stored in `fryvo/__init__.py` and duplicated in `README.md` and
+`README.en.md`.
+
+## License and contacts
 
 Copyright (C) 2026 FRYVONYX
 
 FRYVO-BROWSER is free software licensed under the
-GNU General Public License v3.0. Any derivative work must keep the
-same license and preserve the original author's copyright notice.
+GNU General Public License v3.0 (GPL-3.0-or-later). Any derivative work must
+keep the same license and preserve the original author's copyright notice.
 See the [LICENSE](LICENSE) file.
+
+- Repository: https://github.com/sajfullaevamir83-del/FRYVO-BROWSER
+- Issues and suggestions: https://github.com/sajfullaevamir83-del/FRYVO-BROWSER/issues
