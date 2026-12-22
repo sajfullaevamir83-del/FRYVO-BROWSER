@@ -161,17 +161,20 @@ If `python3 -m venv` reports `No module named venv` or
 
 ### Step 1. Download the project
 
-You need either `git` (recommended) or `curl`/`wget` and `unzip`. Choose one
-option.
+Choose one of two equivalent options: `git clone` (requires installed `git`;
+convenient for updates via `git pull`) or the ZIP archive (no Git required).
+FRYVO itself does not need Git to run.
 
-#### Option A — with Git (recommended)
+#### Option A — with `git clone`
+
+If Git is already installed:
 
 ```bash
 git clone https://github.com/sajfullaevamir83-del/FRYVO-BROWSER.git
 cd FRYVO-BROWSER
 ```
 
-If Git is not installed yet:
+If Git is not installed yet and you want to use this option:
 
 ```bash
 # Debian/Ubuntu
@@ -189,7 +192,7 @@ ls -la
 # you should see: run.sh, requirements.txt, pyproject.toml, fryvo/, tests/, README.md
 ```
 
-#### Option B — ZIP archive without Git
+#### Option B — ZIP archive (no Git needed)
 
 Download the `main` branch archive from GitHub:
 
@@ -229,7 +232,7 @@ can vary slightly between distribution releases.
 
 ```bash
 sudo apt update
-sudo apt install -y python3 python3-venv python3-pip git curl unzip
+sudo apt install -y python3 python3-venv python3-pip
 
 sudo apt install -y \
   libgl1 libegl1 libfontconfig1 libdbus-1-3 libnss3 libnspr4 \
@@ -251,7 +254,7 @@ no window appears, make sure they are present.
 #### Fedora
 
 ```bash
-sudo dnf install -y python3 python3-pip python3-virtualenv git curl unzip
+sudo dnf install -y python3 python3-pip python3-virtualenv
 
 sudo dnf install -y \
   mesa-libGL mesa-libEGL fontconfig dbus-libs nss nspr alsa-lib \
@@ -265,7 +268,7 @@ sudo dnf install -y \
 #### Arch / Manjaro
 
 ```bash
-sudo pacman -S --needed python python-pip git curl unzip
+sudo pacman -S --needed python python-pip
 
 sudo pacman -S --needed \
   mesa fontconfig dbus nss nspr alsa-lib \
@@ -285,7 +288,7 @@ You need the same library groups: `python3` with `venv`,
 `libXcursor`), and `alsa-lib`. On openSUSE, for example:
 
 ```bash
-sudo zypper install -y python3 python3-pip python3-virtualenv git curl unzip \
+sudo zypper install -y python3 python3-pip python3-virtualenv \
   libGL1 libEGL1 fontconfig libdbus-1-3 mozilla-nss mozilla-nspr alsa-lib \
   libxkbcommon0 libxkbcommon-x11-0 xcb-util-cursor xcb-util-image \
   xcb-util-keysyms xcb-util-renderutil xcb-util-wm \
@@ -417,7 +420,7 @@ fryvo
 
 #### Updating
 
-If the project was cloned with Git:
+If the project was cloned with Git (option A):
 
 ```bash
 # First stop the old daemon inside FRYVO:
@@ -427,7 +430,7 @@ git pull --ff-only origin main
 ./run.sh
 ```
 
-If you used the ZIP archive, download the fresh archive from the link above
+If you used the ZIP archive (option B), download the fresh archive from the link above
 and unpack it into a new directory (or replace project files except `venv/`
 and user data — user data lives outside the project). Then run `./run.sh`: it
 checks dependencies and installs any new ones.

@@ -164,17 +164,20 @@ echo "DISPLAY=$DISPLAY WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
 
 ### Шаг 1. Скачать проект
 
-Нужна любая из двух возможностей: `git` (рекомендуется) или `curl`/`wget`
-и `unzip`. Выберите один вариант.
+Выберите один из двух равноценных вариантов: `git clone` (нужен установленный
+`git`; удобно для обновлений через `git pull`) или ZIP-архив (Git не нужен).
+Самому FRYVO Git для работы не требуется.
 
-#### Вариант A — через Git (рекомендуется)
+#### Вариант A — через `git clone`
+
+Если Git уже установлен:
 
 ```bash
 git clone https://github.com/sajfullaevamir83-del/FRYVO-BROWSER.git
 cd FRYVO-BROWSER
 ```
 
-Если Git ещё не установлен:
+Если Git ещё не установлен и вы хотите использовать этот вариант:
 
 ```bash
 # Debian/Ubuntu
@@ -192,7 +195,7 @@ ls -la
 # должны быть видны: run.sh, requirements.txt, pyproject.toml, fryvo/, tests/, README.md
 ```
 
-#### Вариант B — ZIP-архив без Git
+#### Вариант B — ZIP-архив (без Git)
 
 Скачайте архив ветки `main` с GitHub:
 
@@ -234,7 +237,7 @@ Python-зависимости ставятся автоматически, но 
 
 ```bash
 sudo apt update
-sudo apt install -y python3 python3-venv python3-pip git curl unzip
+sudo apt install -y python3 python3-venv python3-pip
 
 sudo apt install -y \
   libgl1 libegl1 libfontconfig1 libdbus-1-3 libnss3 libnspr4 \
@@ -257,7 +260,7 @@ sudo apt install -y \
 #### Fedora
 
 ```bash
-sudo dnf install -y python3 python3-pip python3-virtualenv git curl unzip
+sudo dnf install -y python3 python3-pip python3-virtualenv
 
 sudo dnf install -y \
   mesa-libGL mesa-libEGL fontconfig dbus-libs nss nspr alsa-lib \
@@ -271,7 +274,7 @@ sudo dnf install -y \
 #### Arch / Manjaro
 
 ```bash
-sudo pacman -S --needed python python-pip git curl unzip
+sudo pacman -S --needed python python-pip
 
 sudo pacman -S --needed \
   mesa fontconfig dbus nss nspr alsa-lib \
@@ -291,7 +294,7 @@ sudo pacman -S --needed \
 В openSUSE, например, это можно поставить так:
 
 ```bash
-sudo zypper install -y python3 python3-pip python3-virtualenv git curl unzip \
+sudo zypper install -y python3 python3-pip python3-virtualenv \
   libGL1 libEGL1 fontconfig libdbus-1-3 mozilla-nss mozilla-nspr alsa-lib \
   libxkbcommon0 libxkbcommon-x11-0 xcb-util-cursor xcb-util-image \
   xcb-util-keysyms xcb-util-renderutil xcb-util-wm \
@@ -423,7 +426,7 @@ fryvo
 
 ### Обновление FRYVO
 
-Если проект был склонирован через Git:
+Если проект был склонирован через Git (вариант A):
 
 ```bash
 # Сначала остановите старый демон внутри FRYVO:
@@ -433,7 +436,7 @@ git pull --ff-only origin main
 ./run.sh
 ```
 
-Если вы скачали ZIP, скачайте архив заново по ссылке выше и распакуйте в
+Если вы скачали ZIP (вариант B), скачайте архив заново по ссылке выше и распакуйте в
 новую папку (или замените файлы проекта, кроме `venv/` и пользовательских
 данных — пользовательские данные лежат вне проекта). После обновления
 запустите `./run.sh`: он проверит зависимости и при необходимости доустановит
