@@ -723,7 +723,7 @@ def test_ram_command_and_prompt_indicator(parser):
     p, term = parser
     p.memory.snapshot = lambda force=False: {
         "running": True,
-        "rss": 300 * 1024**2,
+        "used": 300 * 1024**2,
         "process_count": 4,
         "system_total": 8 * 1024**3,
         "system_available": 4 * 1024**3,
@@ -760,7 +760,7 @@ def test_status_shows_ram_and_adblock(parser, monkeypatch):
     p, term = parser
     p.memory.snapshot = lambda force=False: {
         "running": True,
-        "rss": 300 * 1024**2,
+        "used": 300 * 1024**2,
         "process_count": 4,
         "system_total": 8 * 1024**3,
         "system_available": 4 * 1024**3,

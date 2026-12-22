@@ -16,8 +16,8 @@
 
 """Мониторинг ОЗУ FRYVO через /proc (Linux).
 
-Индикатор в приглашении показывает суммарный RSS демона и всех его
-дочерних процессов (QtWebEngineProcess), а /F RAM и /F STATUS добавляют
+Индикатор в приглашении показывает суммарную память (PSS) демона и всех
+его дочерних процессов (QtWebEngineProcess), а /F RAM и /F STATUS добавляют
 подробности и свободную память системы. Данные кешируются на секунду,
 чтобы не сканировать /proc на каждой нажатой клавише.
 """
@@ -96,10 +96,34 @@ def _proc_stat(pid):
     return session, max(0, rss_pages) * _PAGE_SIZE
 
 
-def browser_memory(pid=None):
-    """Суммарный RSS демона и процессов его сессии.
+def _proc_pss(pid):
+    """PSS процесса из /proc/<pid>/smaps_rollup в байтах или None.
 
-    Возвращает {"running": bool, "rss": байты, "process_count": N}.
+    PSS (proportional set size) делит общие страницы между процессами,
+    поэтому сумма PSS не считает одну и ту же библиотеку/память несколько
+    раз, в отличие от суммы RSS у демона, renderer'а и zygote-процессов.
+    """
+    text = _read_text(f"/proc/{pid}/smaps_rollup")
+    if not text:
+        return None
+    for line in text.splitlines():
+        if line.startswith("Pss:"):
+            parts = line.split()
+            if len(parts) < 2:
+                return None
+            try:
+                return max(0, int(parts[1])) * 1024
+            except ValueError:
+                return None
+    return None
+
+
+def browser_memory(pid=None):
+    """Суммарная память демона и процессов его сессии.
+
+    Возвращает {"running": bool, "used": байты, "metric": "pss"|"rss",
+    "process_count": N}. Основная метрика - PSS; если smaps_rollup
+    недоступен (старое ядро/ограничения /proc), берётся RSS.
     Сессия (setsid) выбрана вместо дерева PPID: QtWebEngine может
     переподвешивать процессы, но сессию они наследуют.
     """
@@ -112,7 +136,7 @@ def browser_memory(pid=None):
         return {"running": False}
 
     session_id = own[0]
-    total, count = 0, 0
+    total, count, pss_count = 0, 0, 0
     try:
         entries = os.listdir("/proc")
     except OSError:
@@ -120,15 +144,29 @@ def browser_memory(pid=None):
     for entry in entries:
         if not entry.isdigit():
             continue
-        info = _proc_stat(int(entry))
+        child_pid = int(entry)
+        info = _proc_stat(child_pid)
         if info is None or info[0] != session_id:
             continue
-        total += info[1]
+        pss = _proc_pss(child_pid)
+        if pss is None:
+            total += info[1]
+        else:
+            total += pss
+            pss_count += 1
         count += 1
 
     if count == 0:
-        total, count = own[1], 1
-    return {"running": True, "rss": total, "process_count": count}
+        pss = _proc_pss(pid)
+        total, count = (pss, 1) if pss is not None else (own[1], 1)
+        pss_count = 1 if pss is not None else 0
+    metric = "pss" if pss_count else "rss"
+    return {
+        "running": True,
+        "used": total,
+        "metric": metric,
+        "process_count": count,
+    }
 
 
 def system_memory():
@@ -216,4 +254,4 @@ class MemoryMonitor:
         data = self.snapshot()
         if not data.get("running"):
             return None
-        return format_bytes(data.get("rss"), compact=True), pressure_style(data)
+        return format_bytes(data.get("used"), compact=True), pressure_style(data)

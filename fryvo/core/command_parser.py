@@ -685,7 +685,7 @@ class CommandParser:
         if not data.get("running"):
             return self.term.print("FRYVO RAM: daemon is not running.")
         lines = [
-            f"FRYVO RAM: {format_bytes(data.get('rss'))} "
+            f"FRYVO RAM: {format_bytes(data.get('used'))} "
             f"in {data.get('process_count', 0)} process(es)"
         ]
         if data.get("system_total") and data.get("system_available") is not None:
@@ -733,7 +733,7 @@ class CommandParser:
         mem = self.memory.snapshot()
         if mem.get("running"):
             text += (
-                f"\n  RAM:       {format_bytes(mem.get('rss'))} "
+                f"\n  RAM:       {format_bytes(mem.get('used'))} "
                 f"({mem.get('process_count', 0)} proc)"
             )
         if mem.get("system_total") and mem.get("system_available") is not None:
@@ -916,10 +916,11 @@ MEMORY
   /f ram [on|off|status]   show FRYVO/system RAM or toggle the prompt
                            indicator (also /f memory)
   How it works: the indicator after the workspace name, e.g.
-  fryvo[main] RAM 312M>, sums RSS of the daemon and its QtWebEngineProcess
-  children from /proc; the color reflects free system memory (green, yellow
-  below 20%, red below 10%). /f status shows the same details. Values are
-  cached for one second.
+  fryvo[main] RAM 312M>, sums PSS of the daemon and its QtWebEngineProcess
+  children from /proc (shared pages are counted once; RSS is the fallback
+  if smaps_rollup is unavailable); the color reflects free system memory
+  (green, yellow below 20%, red below 10%). /f status shows the same
+  details. Values are cached for one second.
 
 SYSTEM
   /f status[i]     workspace, title, URL, engine, zoom, audio, RAM, ad block

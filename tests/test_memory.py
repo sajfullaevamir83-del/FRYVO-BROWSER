@@ -33,8 +33,35 @@ def test_format_bytes():
 def test_browser_memory_of_current_process():
     data = memory.browser_memory(os.getpid())
     assert data["running"] is True
-    assert data["rss"] > 0
+    assert data["used"] > 0
+    assert data["metric"] in ("pss", "rss")
     assert data["process_count"] >= 1
+
+
+def test_proc_pss_parses_smaps_rollup(monkeypatch):
+    monkeypatch.setattr(
+        memory,
+        "_read_text",
+        lambda path: (
+            "00400000-00401000 r--p 00000000 00:00 0\n"
+            "Pss:               128 kB\n"
+            "Pss_Anon:           64 kB\n"
+        ),
+    )
+    assert memory._proc_pss(123) == 128 * 1024
+
+    monkeypatch.setattr(memory, "_read_text", lambda path: None)
+    assert memory._proc_pss(123) is None
+
+    monkeypatch.setattr(memory, "_read_text", lambda path: "Pss: nope kB\n")
+    assert memory._proc_pss(123) is None
+
+
+def test_browser_memory_falls_back_to_rss(monkeypatch):
+    monkeypatch.setattr(memory, "_proc_pss", lambda pid: None)
+    data = memory.browser_memory(os.getpid())
+    assert data["used"] > 0
+    assert data["metric"] == "rss"
 
 
 def test_browser_memory_for_missing_process():
@@ -74,7 +101,7 @@ def test_memory_monitor_caches_and_indicator(monkeypatch):
 
     def fake_browser_memory(pid):
         calls.append(pid)
-        return {"running": True, "rss": 300 * 1024**2, "process_count": 4}
+        return {"running": True, "used": 300 * 1024**2, "process_count": 4}
 
     monkeypatch.setattr(memory, "browser_memory", fake_browser_memory)
     monkeypatch.setattr(
@@ -88,7 +115,7 @@ def test_memory_monitor_caches_and_indicator(monkeypatch):
     second = monitor.snapshot()
     assert first == second
     assert calls == [123]
-    assert first["rss"] == 300 * 1024**2
+    assert first["used"] == 300 * 1024**2
     assert monitor.indicator() == ("300.0M", "green")
 
     monitor.snapshot(force=True)

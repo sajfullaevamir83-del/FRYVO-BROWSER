@@ -69,8 +69,9 @@ fryvo[main]> /fbb
   `/path/` per line. The setting is stored in `config.json` and works in
   private workspaces. Top-level page navigation is never blocked.
 - **RAM indicator** — `RAM 312M` after the workspace name in the prompt;
-  `/F RAM [ON|OFF|STATUS]` (`/f memory`) shows the combined RSS of the daemon
-  and its `QtWebEngineProcess` children, free system memory, and toggles the
+  `/F RAM [ON|OFF|STATUS]` (`/f memory`) shows the combined memory (PSS, so
+  shared pages are counted once; RSS is the fallback) of the daemon and its
+  `QtWebEngineProcess` children, free system memory, and toggles the
   indicator. Its color is green, yellow below 20% free and red below 10%.
   `/fi` also reports RAM.
 - **Stop and hard reload** — `/F STOP` (`/ft`) stops page loading,
