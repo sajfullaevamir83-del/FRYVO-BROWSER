@@ -44,6 +44,12 @@ from fryvo.core.lowram import low_ram_enabled
 from fryvo.core.memory import system_memory
 from fryvo.core.config import ConfigStore
 from fryvo.core import privacy
+from fryvo.core.permissions import (
+    PermissionStore,
+    feature_label,
+    normalize_feature,
+    normalize_origin,
+)
 from fryvo.core.url_detect import normalize_url
 from PyQt6.QtCore import (
     QUrl,
@@ -129,6 +135,74 @@ _private_adblock_interceptor = None
 # Профили приватных пространств. Держим ссылки, пока жива страница:
 # в Qt профиль нельзя удалять раньше страницы.
 _private_profiles = set()
+
+# Разрешения обычных пространств (общий профиль). Приватные хранят
+# разрешения только в памяти процесса.
+_permission_store = None
+_private_permissions = {}
+
+
+def _get_permission_store():
+    global _permission_store
+    if _permission_store is None:
+        _permission_store = PermissionStore()
+    return _permission_store
+
+
+def _permission_allowed(session, private, origin, feature):
+    """Разрешён ли запрос: только явное сохранённое/сессионное 'allow'."""
+    clean_origin = normalize_origin(origin)
+    if clean_origin is None:
+        return False
+    if private:
+        overrides = _private_permissions.get(session, {})
+        return overrides.get((clean_origin, feature)) is True
+    try:
+        return _get_permission_store().decision(clean_origin, feature) is True
+    except Exception:
+        log.exception("Failed to read site permissions")
+        return False
+
+
+def _set_permission(session, private, origin, feature, allowed):
+    """Сохранить разрешение (обычное) или запомнить в памяти (приватное)."""
+    clean_origin = normalize_origin(origin)
+    canonical = normalize_feature(feature)
+    if clean_origin is None:
+        return None, None, "invalid origin"
+    if canonical is None:
+        return None, None, "unknown permission feature"
+    if private:
+        overrides = _private_permissions.setdefault(session, {})
+        overrides[(clean_origin, canonical)] = bool(allowed)
+        win = windows.get(session)
+        if win is not None:
+            win.permission_overrides[(clean_origin, canonical)] = bool(allowed)
+    else:
+        _get_permission_store().set(clean_origin, canonical, bool(allowed))
+    return clean_origin, canonical, None
+
+
+def _permission_entries(private=False, session="main"):
+    if private:
+        overrides = _private_permissions.get(session, {})
+        source = {
+            origin: {feature: allowed}
+            for (origin, feature), allowed in overrides.items()
+        }
+    else:
+        source = _get_permission_store().entries()
+    result = []
+    for origin, features in source.items():
+        for feature, allowed in features.items():
+            result.append({
+                "origin": origin,
+                "feature": feature_label(feature),
+                "canonical": feature,
+                "allowed": bool(allowed),
+            })
+    result.sort(key=lambda item: (item["origin"], item["feature"]))
+    return result
 
 
 class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
@@ -586,6 +660,10 @@ class SessionWindow(QMainWindow):
         super().__init__()
         self.name = name
         self.private = private
+        # Приватное пространство: разрешения только в памяти этого окна.
+        self.permission_overrides = (
+            _private_permissions.setdefault(name, {}) if private else {}
+        )
         self.setWindowTitle(f"FRYVO - private:{name}" if private else f"FRYVO - {name}")
         self.resize(1024, 768)
 
@@ -795,26 +873,39 @@ class SessionWindow(QMainWindow):
     def _on_feature_permission_requested(self, origin, feature):
         """Запросы сайтов на геолокацию, камеру, микрофон и т.п.
 
-        В терминальном интерфейсе негде показать диалог подтверждения,
-        поэтому по умолчанию всё отклоняем и пишем запрос в daemon.log.
+        По умолчанию запрещаем; пользователь может разрешить конкретному
+        origin через /F PERM ALLOW <origin> <feature>. Приватные
+        пространства помнят разрешение только до закрытия окна.
         """
+        name = getattr(feature, "name", str(feature))
+        allowed = _permission_allowed(
+            self.name, self.private, origin.toString(), name
+        )
+        policy = (
+            QWebEnginePage.PermissionPolicy.PermissionGrantedByUser
+            if allowed
+            else QWebEnginePage.PermissionPolicy.PermissionDeniedByUser
+        )
+        label = feature_label(name) if normalize_feature(name) else name
         if self.private:
             # Не пишем origin приватной страницы в общий лог.
             log.info(
-                "Permission denied: %s",
-                getattr(feature, "name", feature),
+                "Permission %s: %s",
+                "granted" if allowed else "denied",
+                label,
             )
         else:
             log.info(
-                "Permission denied: %s requested by %s",
-                getattr(feature, "name", feature),
+                "Permission %s: %s requested by %s",
+                "granted" if allowed else "denied",
+                label,
                 origin.toString(),
             )
-        self.page.setFeaturePermission(
-            origin,
-            feature,
-            QWebEnginePage.PermissionPolicy.PermissionDeniedByUser,
-        )
+        self.page.setFeaturePermission(origin, feature, policy)
+        if not allowed:
+            log.info(
+                "Run /F PERM ALLOW <origin> <feature> to allow this site"
+            )
 
     def current_url(self):
         if self.page is None:
@@ -1473,6 +1564,9 @@ def handle_ipc_main_thread(request):
                 win.hide()
                 win.deleteLater()
             windows.pop(session, None)
+            if getattr(win, "private", False):
+                # Приватные разрешения не переживают закрытие сессии.
+                _private_permissions.pop(session, None)
         _forget_window_state(session)
         return {"status": "ok"}
     elif action == "adblock":
@@ -1488,6 +1582,78 @@ def handle_ipc_main_thread(request):
         status = adblock.reload_rules()
         log.info("Ad block rules reloaded: %s", status.get("rules"))
         return {"status": "ok", **status}
+    elif action == "set_permission":
+        private = request.get("private", False)
+        if not isinstance(private, bool):
+            return {"status": "error", "msg": "private must be a boolean"}
+        allowed = request.get("allowed")
+        if not isinstance(allowed, bool):
+            return {"status": "error", "msg": "allowed must be a boolean"}
+        origin, feature, error = _set_permission(
+            session,
+            private,
+            request.get("origin"),
+            request.get("feature"),
+            allowed,
+        )
+        if error:
+            return {"status": "error", "msg": error}
+        if not private:
+            # Обновить уже открытые страницы: следующий запрос должен
+            # получить новое решение без перезапуска демона.
+            log.info(
+                "Permission changed: %s %s=%s",
+                feature_label(feature),
+                origin,
+                "allow" if allowed else "deny",
+            )
+        return {
+            "status": "ok",
+            "origin": origin,
+            "feature": feature_label(feature),
+            "allowed": allowed,
+            "private": private,
+        }
+    elif action == "list_permissions":
+        private = request.get("private", False)
+        if not isinstance(private, bool):
+            return {"status": "error", "msg": "private must be a boolean"}
+        return {
+            "status": "ok",
+            "permissions": _permission_entries(private=private, session=session),
+        }
+    elif action == "clear_permissions":
+        private = request.get("private", False)
+        if not isinstance(private, bool):
+            return {"status": "error", "msg": "private must be a boolean"}
+        origin = request.get("origin")
+        if private:
+            overrides = _private_permissions.get(session, {})
+            if origin is not None:
+                clean_origin = normalize_origin(origin)
+                if clean_origin is None:
+                    return {"status": "error", "msg": "invalid origin"}
+                removed = sum(
+                    1
+                    for (o, _f) in overrides
+                    if o == clean_origin
+                )
+                for key in [
+                    key for key in overrides if key[0] == clean_origin
+                ]:
+                    overrides.pop(key, None)
+            else:
+                removed = len(overrides)
+                overrides.clear()
+            win = windows.get(session)
+            if win is not None and private:
+                win.permission_overrides = overrides
+        else:
+            try:
+                removed = _get_permission_store().clear(origin)
+            except ValueError as exc:
+                return {"status": "error", "msg": str(exc)}
+        return {"status": "ok", "removed": removed}
     elif action == "get_sessions_info":
         info = []
         seen = set()

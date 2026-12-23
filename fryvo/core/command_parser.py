@@ -29,6 +29,11 @@ from fryvo.core.adblock import (
     user_rules_path,
 )
 from fryvo.core.memory import MemoryMonitor, format_bytes
+from fryvo.core.permissions import (
+    feature_names,
+    normalize_feature,
+    normalize_origin,
+)
 from fryvo.core.lowram import (
     LOW_RAM_THRESHOLD_BYTES,
     configured_mode,
@@ -398,6 +403,8 @@ class CommandParser:
             self.cmd_profile(sub_args)
         elif cmd_full == "ADBLOCK":
             self.cmd_adblock(sub_args)
+        elif cmd_full in ("PERM", "PERMISSIONS"):
+            self.cmd_perm(sub_args)
         elif cmd_full in ("RAM", "MEMORY"):
             self.cmd_ram(sub_args)
         elif cmd_full == "LOWRAM":
@@ -1065,6 +1072,96 @@ class CommandParser:
                 f"Daemon is not running: {res.get('msg')}"
             )
 
+    def _perm_usage(self):
+        self.term.print(
+            "Usage: /F PERM [LIST | ALLOW|DENY <origin> <feature> | CLEAR [origin]]\n"
+            "Features: " + ", ".join(feature_names()) + "\n"
+            "Example: /F PERM ALLOW https://meet.example media-audio-video\n"
+            "Default: every site request is denied. Private workspaces keep\n"
+            "permissions in memory until the session is closed."
+        )
+
+    def cmd_perm(self, args):
+        parts = (args or "").split()
+        if not parts or parts[0].upper() in ("LIST", "L", "STATUS"):
+            if len(parts) > 1:
+                return self._perm_usage()
+            res = send_ipc({
+                "action": "list_permissions",
+                "session": self.sm.active_session,
+                "private": self.sm.is_private(self.sm.active_session),
+            })
+            if res.get("status") != "ok":
+                return self.term.print(
+                    f"Browser Error: {res.get('msg')}"
+                )
+            entries = res.get("permissions", [])
+            if not entries:
+                return self.term.print("No site permissions saved.")
+            self.term.print(
+                "Site permissions:\n"
+            )
+            for entry in entries:
+                state = "allow" if entry.get("allowed") else "deny"
+                self.term.print(
+                    f"  {state:<5}  {entry.get('feature')}  {entry.get('origin')}"
+                )
+            return
+
+        action = parts[0].upper()
+        if action == "CLEAR":
+            if len(parts) > 2:
+                return self._perm_usage()
+            origin = parts[1] if len(parts) == 2 else None
+            if origin is not None:
+                origin = normalize_origin(origin)
+                if origin is None:
+                    return self.term.print("Error: invalid origin.")
+            if origin is None and not self._confirm(
+                "Warning: clear all saved site permissions?"
+            ):
+                return self.term.print("Cancelled.")
+            res = send_ipc({
+                "action": "clear_permissions",
+                "session": self.sm.active_session,
+                "private": self.sm.is_private(self.sm.active_session),
+                "origin": origin,
+            })
+            if res.get("status") != "ok":
+                return self.term.print(f"Browser Error: {res.get('msg')}")
+            self.term.print(
+                f"Cleared {res.get('removed', 0)} permission(s)."
+            )
+            return
+
+        if action not in ("ALLOW", "DENY") or len(parts) != 3:
+            return self._perm_usage()
+        origin = normalize_origin(parts[1])
+        feature = normalize_feature(parts[2])
+        if origin is None:
+            return self.term.print("Error: invalid origin.")
+        if feature is None:
+            return self.term.print(
+                f"Error: unknown permission feature '{parts[2]}'.\n"
+                "Features: " + ", ".join(feature_names())
+            )
+        allowed = action == "ALLOW"
+        res = send_ipc({
+            "action": "set_permission",
+            "session": self.sm.active_session,
+            "private": self.sm.is_private(self.sm.active_session),
+            "origin": origin,
+            "feature": feature,
+            "allowed": allowed,
+        })
+        if res.get("status") != "ok":
+            return self.term.print(f"Browser Error: {res.get('msg')}")
+        scope = " for this private session" if res.get("private") else ""
+        self.term.print(
+            f"Permission {'allowed' if allowed else 'denied'}: "
+            f"{res.get('feature', parts[2])} for {res.get('origin', origin)}{scope}."
+        )
+
     def cmd_ram(self, args):
         arg = (args or "").strip().upper()
         if arg in ("ON", "OFF"):
@@ -1393,6 +1490,20 @@ PROFILE
   How it works: setting lang updates Accept-Language on every profile and
   reloads open http/https pages immediately, without restarting. logout
   clears cookies, http cache and visited links of the shared profile.
+
+SITE PERMISSIONS
+  /f perm [list]                          show saved permissions
+  /f perm allow <origin> <feature>        allow camera/microphone/etc.
+  /f perm deny <origin> <feature>         deny a feature explicitly
+  /f perm clear [origin]                  forget saved permissions
+  Features: media-audio, media-video, media-audio-video, geolocation,
+  notifications, clipboard, mouse-lock, local-fonts, desktop-video,
+  desktop-audio, desktop-audio-video.
+  How it works: sites must be allowed explicitly; every other request is
+  denied. Permissions for normal workspaces are saved in
+  ~/.config/fryvo/permissions.json and matched by origin (scheme://host).
+  Private workspaces keep permissions only in memory until closed.
+  Example: /f perm allow https://meet.example media-audio-video
 
 AD BLOCKING
   /f adblock[a] [on|off|status|reload]

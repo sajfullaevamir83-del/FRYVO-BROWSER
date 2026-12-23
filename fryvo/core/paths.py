@@ -98,6 +98,10 @@ def workspaces_state_path():
     return state_home() / "workspaces.json"
 
 
+def permissions_path():
+    return config_dir() / "permissions.json"
+
+
 def ensure_private_dir(path):
     """Создать каталог и принудительно выставить ему 0700.
 

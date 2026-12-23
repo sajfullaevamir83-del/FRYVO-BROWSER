@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 1.0.0** · [Русская версия](README.md)
+**Version 1.1.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -89,6 +89,10 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   shows the full list. The daemon maintains `downloads.json`, so the list is
   visible from any workspace. Files are saved to the system downloads folder
   and existing files are never overwritten.
+- **Site permissions** — camera, microphone, geolocation, notifications and
+  other site requests are denied by default; `/f perm allow|deny <origin>
+  <feature>` allows or denies a specific origin. Normal permissions persist in
+  `permissions.json`, private ones live in memory only.
 - **Profile** — name and page language (`Accept-Language`), sign out of all
   accounts. Changing the language applies immediately without a restart: the
   shared profile and all private profiles are updated and open pages are
@@ -689,6 +693,25 @@ visited links, `localStorage`/`sessionStorage`, IndexedDB, Service Worker and
 other local storage of the shared profile. The user profile (name/language) is
 stored in `~/.config/fryvo/profile.json`.
 
+### Site permissions
+
+| Command | Description |
+| --- | --- |
+| `/f perm` (`/f perm list`) | show saved permissions |
+| `/f perm allow <origin> <feature>` | allow a feature for an origin |
+| `/f perm deny <origin> <feature>` | explicitly deny a feature |
+| `/f perm clear [origin]` | forget all permissions or one origin's permissions |
+
+Features: `media-audio` (microphone), `media-video` (camera),
+`media-audio-video`, `geolocation`, `notifications`, `clipboard`,
+`mouse-lock`, `local-fonts`, `desktop-video`, `desktop-audio`,
+`desktop-audio-video`. Every request is denied by default — camera and
+microphone stay off until explicitly allowed. Origins are normalized to
+`scheme://host[:port]`, so the path and query do not matter. Normal workspace
+permissions are stored in `~/.config/fryvo/permissions.json` (0600); private
+workspaces keep them in memory only and forget them on close. Example:
+`/f perm allow https://meet.example media-audio-video`.
+
 ### Ad blocker
 
 | Command | Description |
@@ -1041,6 +1064,7 @@ excludes temporary files, locks and exported bookmarks.
 | --- | --- |
 | Settings (workspaces, active workspace, engines, adblock, RAM indicator) | `~/.config/fryvo/config.json` |
 | User profile (name, language) | `~/.config/fryvo/profile.json` |
+| Site permissions | `~/.config/fryvo/permissions.json` |
 | Optional ad blocker list | `~/.config/fryvo/adblock.txt` |
 | Browsing history | `~/.local/share/fryvo/profiles/default/history.json` |
 | Bookmarks | `~/.local/share/fryvo/profiles/default/bookmarks.json` |
@@ -1186,9 +1210,10 @@ SessionWindow windows (one per workspace)
   flags and software/hardware rendering selection; `player.py` — external
   `mpv`/`yt-dlp` launcher for `/f play`.
 - `fryvo/core/search_engines.py`, `history_manager.py`, `bookmarks.py`,
-  `downloads.py`, `profile.py`, `vault.py`, `privacy.py`, `config.py`,
-  `paths.py`, `colors.py` — search, history, bookmarks, downloads, profile,
-  encrypted vault, privacy, settings, paths, styling.
+  `downloads.py`, `profile.py`, `vault.py`, `privacy.py`, `permissions.py`,
+  `config.py`, `paths.py`, `colors.py` — search, history, bookmarks,
+  downloads, profile, encrypted vault, privacy, site permissions, settings,
+  paths, styling.
 
 CLI and daemon are separate processes. On startup the CLI checks the socket:
 if a live daemon does not answer `ping`, the stale socket is removed and a new

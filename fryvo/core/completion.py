@@ -53,6 +53,8 @@ _FULL_KINDS.update({
     "lowram": "opt",
     "play": "arg",
     "vault": "opt",
+    "perm": "opt",
+    "permissions": "opt",
 })
 
 _VAULT_SUBS = {
@@ -327,6 +329,17 @@ def _complete_argument(name, sub, token, ctx):
                 ("on", "mute audio"),
                 ("off", "unmute audio"),
                 ("toggle", "toggle audio"),
+            ],
+            token,
+        )
+
+    if name in ("perm", "permissions") and sub is None:
+        return _filter_candidates(
+            [
+                ("list", "show saved permissions"),
+                ("allow", "allow an origin feature"),
+                ("deny", "deny an origin feature"),
+                ("clear", "forget saved permissions"),
             ],
             token,
         )

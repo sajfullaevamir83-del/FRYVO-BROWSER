@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Версия 1.0.0** · [English version](README.en.md)
+**Версия 1.1.0** · [English version](README.en.md)
 
 Терминальный браузер: страницы открываются в настоящем окне на QtWebEngine
 (Chromium), а управление идёт командами из терминала — в стиле vim
@@ -90,6 +90,10 @@ fryvo[main]> /fbb
   `downloads.json`, поэтому его видно из любого пространства. Файлы
   сохраняются в системную папку загрузок, существующие файлы не
   перезаписываются.
+- **Разрешения сайтов** — камера, микрофон, геолокация, уведомления и
+  другие запросы сайтов по умолчанию запрещены; `/f perm allow|deny <origin>
+  <feature>` разрешает или запрещает конкретный origin. Обычные разрешения
+  сохраняются в `permissions.json`, приватные живут только в памяти.
 - **Профиль** — имя и язык страниц (`Accept-Language`), выход из всех
   аккаунтов. Смена языка применяется сразу, без перезапуска: общий и
   приватные профили обновляются, открытые страницы перезагружаются.
@@ -751,6 +755,25 @@ FRYVO.
 общего профиля. Профиль пользователя (имя/язык) хранится в
 `~/.config/fryvo/profile.json`.
 
+### Разрешения сайтов
+
+| Команда | Описание |
+| --- | --- |
+| `/f perm` (`/f perm list`) | показать сохранённые разрешения |
+| `/f perm allow <origin> <feature>` | разрешить функцию для origin |
+| `/f perm deny <origin> <feature>` | явно запретить функцию |
+| `/f perm clear [origin]` | забыть все разрешения или разрешения одного origin |
+
+Функции: `media-audio` (микрофон), `media-video` (камера),
+`media-audio-video`, `geolocation`, `notifications`, `clipboard`,
+`mouse-lock`, `local-fonts`, `desktop-video`, `desktop-audio`,
+`desktop-audio-video`. По умолчанию любой запрос сайта отклоняется —
+без явного `allow` камера/микрофон не включатся. Origin нормализуется до
+`scheme://host[:port]`, поэтому путь и параметры не важны. Разрешения
+обычных пространств хранятся в `~/.config/fryvo/permissions.json` (0600);
+приватные пространства помнят разрешения только в памяти и забывают их
+при закрытии. Пример: `/f perm allow https://meet.example media-audio-video`.
+
 ### Блокировщик рекламы
 
 | Команда | Описание |
@@ -1114,6 +1137,7 @@ Gecko имеют смысл только как отдельные внешни�
 | --- | --- |
 | Настройки (пространства, активное пространство, движки, adblock, индикатор ОЗУ) | `~/.config/fryvo/config.json` |
 | Профиль пользователя (имя, язык) | `~/.config/fryvo/profile.json` |
+| Разрешения сайтов | `~/.config/fryvo/permissions.json` |
 | Необязательный список блокировщика | `~/.config/fryvo/adblock.txt` |
 | История переходов | `~/.local/share/fryvo/profiles/default/history.json` |
 | Закладки | `~/.local/share/fryvo/profiles/default/bookmarks.json` |
@@ -1263,9 +1287,10 @@ rm -rf ~/.config/fryvo ~/.local/share/fryvo ~/.local/state/fryvo
   Chromium и выбор программного/аппаратного рендеринга; `player.py` — запуск
   внешнего `mpv`/`yt-dlp` для `/f play`.
 - `fryvo/core/search_engines.py`, `history_manager.py`, `bookmarks.py`,
-  `downloads.py`, `profile.py`, `vault.py`, `privacy.py`, `config.py`,
-  `paths.py`, `colors.py` — поиск, история, закладки, скачивания, профиль,
-  зашифрованный vault, приватность, настройки, пути, оформление.
+  `downloads.py`, `profile.py`, `vault.py`, `privacy.py`, `permissions.py`,
+  `config.py`, `paths.py`, `colors.py` — поиск, история, закладки,
+  скачивания, профиль, зашифрованный vault, приватность, разрешения сайтов,
+  настройки, пути, оформление.
 
 CLI и демон — отдельные процессы. CLI при старте проверяет сокет: если
 живой демон не отвечает на `ping`, старый сокет удаляется и запускается
