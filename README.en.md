@@ -151,7 +151,7 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   RAM or with `/f lowram on`. A hidden window fully destroys its
   `QWebEnginePage` after 2 seconds (the renderer process exits too) and
   recreates it from the saved URL on wake; a watchdog unloads sleeping
-  workspaces when free RAM drops below 10%. JS heap is capped at 96 MB,
+  workspaces when free RAM drops below 10%. JS heap is capped at 384 MB,
   caches are reduced, bfcache/prefetch/spare renderer are disabled.
 - **Lightweight YouTube** — `/f play [audio|480|720|1080] <url>` starts `mpv`
   + `yt-dlp` as a separate process (480p H.264/AVC by default) instead of a
@@ -1040,7 +1040,7 @@ normal mode, a hidden workspace **destroys the page and view completely** after
 2 seconds (the `QtWebEngineProcess` renderer exits; URL/zoom/mute are saved and
 restored on wake); a watchdog checks free RAM every 5 seconds and unloads all
 sleeping workspaces when it drops below 10% (at least 64 MB); JS heap is
-capped at 96 MB, disk/media caches at 16/8 MB, and bfcache, prefetch and the
+capped at 384 MB, disk/media caches at 16/8 MB, and bfcache, prefetch and the
 spare renderer are disabled. The watchdog never closes the active visible
 window, so the page you are reading is not lost. Current state is shown by
 `/f ram status` and `/fi` as a `Low-RAM` line.
@@ -1308,7 +1308,11 @@ FRYVO is optimized for low memory usage:
 
 - **One renderer process** for all workspaces: Chromium flags
   `--renderer-process-limit=1 --process-per-site` and JS heap limit
-  `--js-flags=--max-old-space-size=256`.
+  `--js-flags=--max-old-space-size=512` (384 MB in low-RAM mode).
+- **Renderer crash recovery**: if the renderer process terminates with an
+  error (for example after running out of memory on a heavy SPA), the visible
+  page reloads automatically with a 1→2→4…30 s backoff instead of staying
+  gray; a hidden window recovers when it is shown again.
 - **Unneeded services disabled**: background networking, component updates,
   sync, extensions, translate, MediaRouter, optimization hints, spellcheck and
   profile push service.

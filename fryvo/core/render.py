@@ -51,8 +51,11 @@ LOW_RAM_FEATURES = (
     "NetworkPrediction",
     "NoStatePrefetch",
 )
-LOW_RAM_JS_HEAP_MB = 96
-NORMAL_JS_HEAP_MB = 256
+# Слишком маленький лимит V8 (раньше было 96 МБ) заставляет тяжёлые SPA
+# (Gemini, Telegram Web) падать всем renderer-процессом с SIGTRAP/кодом 133.
+# Держим запас, но оставляем ограничение как защиту от бесконечного роста.
+LOW_RAM_JS_HEAP_MB = 384
+NORMAL_JS_HEAP_MB = 512
 LOW_RAM_DISK_CACHE_BYTES = 16 * 1024 * 1024
 LOW_RAM_MEDIA_CACHE_BYTES = 8 * 1024 * 1024
 

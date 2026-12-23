@@ -869,6 +869,18 @@ def _autofill_page(page, login, password, timeout_ms=AUTOFILL_TIMEOUT_MS):
     }
 
 
+def _reset_renderer_recovery(win):
+    """Сбросить запланированное восстановление после падения renderer."""
+    timer = getattr(win, "_renderer_recovery_timer", None)
+    if timer is not None:
+        try:
+            timer.stop()
+        except (RuntimeError, AttributeError):
+            pass
+    win._renderer_crashed = False
+    win._renderer_crash_count = 0
+
+
 class SessionWindow(QMainWindow):
     ZOOM_MIN = 0.25
     ZOOM_MAX = 5.0
@@ -946,6 +958,13 @@ class SessionWindow(QMainWindow):
         self._unload_timer = QTimer(self)
         self._unload_timer.setSingleShot(True)
         self._unload_timer.timeout.connect(self._unload_page)
+        # После падения renderer-процесса страница QtWebEngine остаётся
+        # серой. Восстанавливаем её перезагрузкой с нарастающей паузой.
+        self._renderer_crashed = False
+        self._renderer_crash_count = 0
+        self._renderer_recovery_timer = QTimer(self)
+        self._renderer_recovery_timer.setSingleShot(True)
+        self._renderer_recovery_timer.timeout.connect(self._recover_renderer)
 
         self._create_page()
 
@@ -1045,6 +1064,7 @@ class SessionWindow(QMainWindow):
             pass
         if not self.private:
             _save_window_state(self.name, self)
+        _reset_renderer_recovery(self)
         self._unloaded = True
         self._page_discarded = False
         self.page = None
@@ -1177,6 +1197,62 @@ class SessionWindow(QMainWindow):
         if not self.private:
             _save_window_state(self.name, self)
 
+    def _schedule_renderer_recovery(self):
+        """Запланировать Reload с паузой 1, 2, 4, ... до 30 секунд."""
+        if getattr(self, "_closing", False) or getattr(self, "_unloaded", False):
+            return False
+        timer = getattr(self, "_renderer_recovery_timer", None)
+        if timer is None:
+            return False
+        try:
+            if timer.isActive():
+                return False
+        except (RuntimeError, AttributeError):
+            return False
+        count = int(getattr(self, "_renderer_crash_count", 0)) + 1
+        self._renderer_crash_count = count
+        delay = min(30, 2 ** min(count - 1, 5))
+        try:
+            timer.start(int(delay * 1000))
+        except (RuntimeError, AttributeError):
+            return False
+        log.info(
+            "Scheduling renderer recovery for %s in %ss (crash #%d)",
+            getattr(self, "name", "?"),
+            delay,
+            count,
+        )
+        return True
+
+    def _recover_renderer(self):
+        """Перезагрузить страницу, если renderer упал и окно всё ещё открыто."""
+        if (
+            getattr(self, "_closing", False)
+            or getattr(self, "_unloaded", False)
+            or getattr(self, "page", None) is None
+        ):
+            return False
+        try:
+            visible = bool(self.isVisible())
+        except (RuntimeError, AttributeError):
+            return False
+        if not visible:
+            # Окно скрыто: не тратим память на фоновую перезагрузку.
+            # showEvent запланирует восстановление при показе.
+            return False
+        self._renderer_crashed = False
+        try:
+            self.page.triggerAction(QWebEnginePage.WebAction.Reload)
+        except (RuntimeError, AttributeError):
+            self._renderer_crashed = True
+            return False
+        log.info(
+            "Recovering %s after renderer crash -> %s",
+            getattr(self, "name", "?"),
+            getattr(self, "last_error", ""),
+        )
+        return True
+
     def _on_render_process_terminated(self, status, exit_code):
         normal = getattr(
             QWebEnginePage.RenderProcessTerminationStatus,
@@ -1200,6 +1276,14 @@ class SessionWindow(QMainWindow):
                 status,
                 exit_code,
             )
+        self._renderer_crashed = True
+        # Скрытое окно восстановится в showEvent, видимое - сразу по таймеру.
+        try:
+            visible = bool(self.isVisible())
+        except (RuntimeError, AttributeError):
+            visible = False
+        if visible:
+            self._schedule_renderer_recovery()
 
     def _on_load_finished(self, ok):
         skip = self._skip_record or self._traversal_pending
@@ -1207,6 +1291,14 @@ class SessionWindow(QMainWindow):
         self._traversal_pending = False
         if ok:
             self.last_error = ""
+            self._renderer_crashed = False
+            self._renderer_crash_count = 0
+            timer = getattr(self, "_renderer_recovery_timer", None)
+            if timer is not None:
+                try:
+                    timer.stop()
+                except (RuntimeError, AttributeError):
+                    pass
         else:
             self.last_error = self.current_url()
             if self.private:
@@ -1221,6 +1313,7 @@ class SessionWindow(QMainWindow):
 
     def navigate(self, url, record=True):
         self._ensure_page(restore_url=False)
+        _reset_renderer_recovery(self)
         self._skip_record = not record
         self._traversal_pending = False
         self.last_error = ""
@@ -1269,6 +1362,7 @@ class SessionWindow(QMainWindow):
             page.triggerAction(QWebEnginePage.WebAction.Forward)
 
     def reload(self):
+        _reset_renderer_recovery(self)
         if self.page is not None:
             self.page.triggerAction(QWebEnginePage.WebAction.Reload)
 
@@ -1278,6 +1372,7 @@ class SessionWindow(QMainWindow):
         Дополнительных объектов/процессов не создаёт: используется
         штатное действие уже существующей QWebEnginePage.
         """
+        _reset_renderer_recovery(self)
         self._find_text = ""
         if self.page is not None:
             self.page.triggerAction(
@@ -1452,6 +1547,8 @@ class SessionWindow(QMainWindow):
             timer.stop()
         self._ensure_page()
         self._activate_page()
+        if getattr(self, "_renderer_crashed", False):
+            self._schedule_renderer_recovery()
 
     def hideEvent(self, event):
         super().hideEvent(event)

@@ -985,3 +985,209 @@ def test_ipc_sleep_session_keeps_window_and_does_not_forget_state(monkeypatch):
         {"action": "sleep_session", "session": "not-open"}
     )
     assert res == {"status": "ok"}
+
+
+def test_renderer_crash_recovers_visible_page_with_backoff(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeTimer:
+        def __init__(self):
+            self.active = False
+            self.starts = []
+            self.stops = 0
+
+        def isActive(self):
+            return self.active
+
+        def start(self, ms):
+            self.active = True
+            self.starts.append(ms)
+
+        def stop(self):
+            self.active = False
+            self.stops += 1
+
+    class FakePage:
+        def __init__(self):
+            self.actions = []
+
+        def triggerAction(self, action):
+            self.actions.append(action)
+
+    class FakeWin:
+        name = "main"
+        private = False
+        _closing = False
+        _unloaded = False
+        _renderer_crashed = False
+        _renderer_crash_count = 0
+        last_error = ""
+        visible = True
+        _on_render_process_terminated = (
+            bm.SessionWindow._on_render_process_terminated
+        )
+        _schedule_renderer_recovery = bm.SessionWindow._schedule_renderer_recovery
+        _recover_renderer = bm.SessionWindow._recover_renderer
+
+        def __init__(self):
+            self.page = FakePage()
+            self._renderer_recovery_timer = FakeTimer()
+
+        def current_url(self):
+            return "https://gemini.google.com/app"
+
+        def isVisible(self):
+            return self.visible
+
+    win = FakeWin()
+    status = bm.QWebEnginePage.RenderProcessTerminationStatus
+    crashed = status.CrashedTerminationStatus
+    bm.SessionWindow._on_render_process_terminated(win, crashed, 133)
+    assert win.last_error == "https://gemini.google.com/app"
+    assert win._renderer_crashed is True
+    assert win._renderer_recovery_timer.starts == [1000]
+
+    # Таймер сработал: страница перезагружается, а не остаётся серой.
+    win._renderer_recovery_timer.active = False
+    assert win._recover_renderer() is True
+    assert win.page.actions == [bm.QWebEnginePage.WebAction.Reload]
+    assert win._renderer_crashed is False
+
+    # Повторное падение до успешной загрузки увеличивает паузу.
+    win._renderer_crashed = True
+    bm.SessionWindow._on_render_process_terminated(win, crashed, 133)
+    assert win._renderer_recovery_timer.starts == [1000, 2000]
+
+    # Скрытое окно не перезагружается в фоне; флаг сохраняется до показа.
+    win.visible = False
+    win._renderer_recovery_timer.active = False
+    assert win._recover_renderer() is False
+    assert win._renderer_crashed is True
+    assert len(win.page.actions) == 1
+
+
+def test_hidden_renderer_crash_schedules_recovery_only_on_show():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeTimer:
+        def __init__(self):
+            self.active = False
+            self.starts = []
+
+        def isActive(self):
+            return self.active
+
+        def start(self, ms):
+            self.active = True
+            self.starts.append(ms)
+
+        def stop(self):
+            self.active = False
+
+    class FakeWin:
+        name = "work"
+        private = False
+        _closing = False
+        _unloaded = False
+        _renderer_crashed = False
+        _renderer_crash_count = 0
+        last_error = ""
+        page = object()
+        _on_render_process_terminated = (
+            bm.SessionWindow._on_render_process_terminated
+        )
+        _schedule_renderer_recovery = bm.SessionWindow._schedule_renderer_recovery
+
+        def __init__(self):
+            self._renderer_recovery_timer = FakeTimer()
+
+        def current_url(self):
+            return "https://github.com/"
+
+        def isVisible(self):
+            return False
+
+    win = FakeWin()
+    status = bm.QWebEnginePage.RenderProcessTerminationStatus
+    bm.SessionWindow._on_render_process_terminated(
+        win, status.CrashedTerminationStatus, 133
+    )
+    assert win._renderer_crashed is True
+    assert win._renderer_recovery_timer.starts == []
+
+    # showEvent запланирует восстановление, когда окно снова покажут.
+    assert win._schedule_renderer_recovery() is True
+    assert win._renderer_recovery_timer.starts == [1000]
+
+
+def test_normal_renderer_termination_does_not_trigger_recovery():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        name = "main"
+        private = False
+        _closing = False
+        _unloaded = False
+        _renderer_crashed = False
+        _renderer_crash_count = 0
+        last_error = "old"
+        _on_render_process_terminated = (
+            bm.SessionWindow._on_render_process_terminated
+        )
+
+        def current_url(self):
+            return "https://example.com/"
+
+        def isVisible(self):
+            return True
+
+    win = FakeWin()
+    status = bm.QWebEnginePage.RenderProcessTerminationStatus
+    bm.SessionWindow._on_render_process_terminated(
+        win, status.NormalTerminationStatus, 0
+    )
+    assert win.last_error == "old"
+    assert win._renderer_crashed is False
+
+
+def test_successful_load_resets_renderer_crash_backoff(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    monkeypatch.setattr(bm, "_save_window_state", lambda *a, **k: None)
+
+    class FakeTimer:
+        def __init__(self):
+            self.stops = 0
+
+        def stop(self):
+            self.stops += 1
+
+    class FakeWin:
+        name = "main"
+        private = False
+        _skip_record = False
+        _traversal_pending = False
+        last_error = "https://bad.example/"
+        _renderer_crashed = True
+        _renderer_crash_count = 3
+        _on_load_finished = bm.SessionWindow._on_load_finished
+
+        def __init__(self):
+            self._renderer_recovery_timer = FakeTimer()
+
+        def current_url(self):
+            return "https://bad.example/"
+
+        def _record_visit(self, url):
+            pass
+
+    win = FakeWin()
+    bm.SessionWindow._on_load_finished(win, True)
+    assert win.last_error == ""
+    assert win._renderer_crashed is False
+    assert win._renderer_crash_count == 0
+    assert win._renderer_recovery_timer.stops == 1

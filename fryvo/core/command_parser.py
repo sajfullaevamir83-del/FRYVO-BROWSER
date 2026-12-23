@@ -1989,7 +1989,7 @@ MEMORY
   details. Values are cached for one second.
   Low-RAM mode turns on automatically on machines with <= 1.5 GB RAM
   (config.json "low_ram": auto/true/false, env FRYVO_LOW_RAM overrides).
-  It limits the JS heap to 96 MB, shrinks disk/media caches, disables
+  It limits the JS heap to 384 MB, shrinks disk/media caches, disables
   bfcache/prefetch/spare renderer, fully destroys the page of a hidden
   workspace after 2 seconds (renderer process exits; URL/zoom/mute are
   restored on wake) and runs a memory watchdog that unloads sleeping
