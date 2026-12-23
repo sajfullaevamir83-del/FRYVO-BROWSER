@@ -16,6 +16,7 @@
 
 import math
 import os
+import time
 
 from fryvo import __version__
 from fryvo.core.ipc import send_ipc
@@ -25,6 +26,8 @@ from fryvo.core.bookmarks import BookmarkManager
 from fryvo.core.downloads import DownloadManager
 from fryvo.core.adblock import (
     DEFAULT_ENABLED,
+    SubscriptionStore,
+    count_rules_file,
     enabled_from_config,
     user_rules_path,
 )
@@ -1316,8 +1319,123 @@ class CommandParser:
         except ValueError as e:
             self.term.print(f"Error: {e}")
 
+    def _adblock_reload_after_subscription_change(self):
+        res = send_ipc({"action": "adblock_reload"})
+        if res.get("status") == "ok":
+            self.term.print(
+                f"Ad block rules reloaded: {res.get('rules', 0)} rule(s)."
+            )
+        else:
+            self.term.print(
+                "Daemon is not running; subscription changes will apply "
+                "on the next start."
+            )
+
+    def _cmd_adblock_sub(self, args):
+        raw = (args or "").strip()
+        parts = raw.split()
+        action = parts[0].upper() if parts else "LIST"
+        aliases = {
+            "L": "LIST",
+            "A": "ADD",
+            "U": "UPDATE",
+            "D": "DEL",
+            "R": "REMOVE",
+        }
+        action = aliases.get(action, action)
+        usage = (
+            "Usage: /F ADBLOCK SUB [LIST | ADD <url|file> [name] | "
+            "UPDATE [name] | DEL <name>]"
+        )
+        store = SubscriptionStore()
+
+        if action in ("LIST", "STATUS"):
+            if len(parts) > 1:
+                return self.term.print(usage)
+            entries = store.entries()
+            if not entries:
+                return self.term.print("No adblock subscriptions.")
+            self.term.print(f"Adblock subscriptions ({len(entries)}):\n")
+            for entry in entries:
+                path = entry["file"]
+                rules = count_rules_file(path) if os.path.isfile(path) else "missing"
+                updated = entry.get("updated", 0)
+                when = (
+                    time.strftime("%Y-%m-%d", time.localtime(updated))
+                    if updated
+                    else "?"
+                )
+                self.term.print(
+                    f"  {entry['name']}  rules={rules}  updated={when}  "
+                    f"{entry['source']}"
+                )
+            return
+
+        if action == "ADD":
+            if len(parts) not in (2, 3):
+                return self.term.print(usage)
+            source = parts[1]
+            name = parts[2] if len(parts) == 3 else None
+            try:
+                entry = store.add(source, name)
+            except (OSError, ValueError) as exc:
+                return self.term.print(f"Error: failed to add subscription: {exc}")
+            rules = count_rules_file(entry["file"])
+            self.term.print(
+                f"Added subscription '{entry['name']}' ({rules} rule(s)) "
+                f"from {entry['source']}."
+            )
+            self._adblock_reload_after_subscription_change()
+            return
+
+        if action == "UPDATE":
+            if len(parts) > 2:
+                return self.term.print(usage)
+            name = parts[1] if len(parts) == 2 else None
+            try:
+                results = store.update(name)
+            except (OSError, ValueError) as exc:
+                return self.term.print(f"Error: {exc}")
+            if not results:
+                return self.term.print("No adblock subscriptions.")
+            updated = 0
+            for sub_name, ok, error in results:
+                if ok:
+                    updated += 1
+                    self.term.print(f"Updated subscription '{sub_name}'.")
+                else:
+                    self.term.print(
+                        f"Failed to update '{sub_name}': {error}"
+                    )
+            if updated:
+                self._adblock_reload_after_subscription_change()
+            return
+
+        if action in ("DEL", "REMOVE"):
+            if len(parts) != 2:
+                return self.term.print(usage)
+            removed = store.remove(parts[1])
+            if removed is None:
+                return self.term.print(
+                    f"No subscription '{parts[1]}'."
+                )
+            self.term.print(f"Removed subscription '{removed['name']}'.")
+            self._adblock_reload_after_subscription_change()
+            return
+
+        self.term.print(usage)
+
     def cmd_adblock(self, args):
-        arg = (args or "").strip().upper()
+        raw = (args or "").strip()
+        head, _, tail = raw.partition(" ")
+        if head.upper() in (
+            "SUB",
+            "SUBS",
+            "SUBSCRIPTION",
+            "SUBSCRIPTIONS",
+        ):
+            return self._cmd_adblock_sub(tail)
+        arg = raw.upper()
         if arg in ("ON", "OFF"):
             enabled = arg == "ON"
             if self.config is not None:
@@ -1352,7 +1470,7 @@ class CommandParser:
 
         if arg not in ("", "STATUS"):
             return self.term.print(
-                "Usage: /F ADBLOCK [ON|OFF|STATUS|RELOAD]"
+                "Usage: /F ADBLOCK [ON|OFF|STATUS|RELOAD|SUB ...]"
             )
 
         res = send_ipc({"action": "adblock_status"})
@@ -1360,10 +1478,12 @@ class CommandParser:
             enabled = bool(res.get("enabled"))
             blocked = res.get("blocked", 0)
             rules = res.get("rules", 0)
+            subscriptions = res.get("subscriptions", 0)
             self.term.print(
                 f"Ad blocking: {'on' if enabled else 'off'}\n"
                 f"Blocked this session: {blocked}\n"
                 f"Rules: {rules}\n"
+                f"Subscriptions: {subscriptions}\n"
                 f"User list: {user_rules_path()} (optional; one domain or /path/ per line)"
             )
         else:
@@ -1838,14 +1958,24 @@ SITE DATA
 AD BLOCKING
   /f adblock[a] [on|off|status|reload]
                     enable/disable the blocker, show session statistics
-                    or reload the optional user list
+                    or reload the optional user list and subscriptions
+  /f adblock[a] sub [list]           show lightweight subscriptions
+  /f adblock[a] sub add <url|file> [name]  add and fetch a subscription
+  /f adblock[a] sub update [name]    refresh one or all subscriptions
+  /f adblock[a] sub del <name>       remove a subscription and its cache
+  Shortcuts: l a u d r (e.g. /fa sub a https://example/list.txt).
   How it works: the daemon intercepts network requests in QtWebEngine and
   blocks known ad/tracker domains and ad paths before they are downloaded,
   so blocked banners cost no RAM. The built-in list covers major ad
   networks; an optional ~/.config/fryvo/adblock.txt adds one domain or
-  /path/ per line (# starts a comment). The setting is saved in config.json
-  and works in private workspaces too. Top-level page navigation is never
-  blocked.
+  /path/ per line (# starts a comment), plus @@domain or @@/path/
+  exceptions. Lightweight subscriptions are fetched by the CLI (http/https
+  or a local file, up to 2 MiB) into local cache files listed in
+  adblock_subscriptions.json; the daemon reads only those files and never
+  downloads anything. Lists support domains, hosts lines, ||domain^,
+  /path/ fragments, @@ exceptions and ignore cosmetic ## rules/$options.
+  The setting is saved in config.json and works in private workspaces too.
+  Top-level page navigation is never blocked.
 
 MEMORY
   /f ram [on|off|status]   show FRYVO/system RAM or toggle the prompt

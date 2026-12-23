@@ -143,18 +143,19 @@ def test_corrupted_structure_is_rejected(tmp_path):
 def test_export_and_import_encrypted(tmp_path):
     vault = make_vault(tmp_path)
     vault.init("master-password-1")
-    vault.add("one.example", "u1", "p1")
+    secret = "UniqueVaultPass987654321"
+    vault.add("one.example", "u1", secret)
     backup = tmp_path / "backup.json"
     vault.export_to(str(backup))
     raw = backup.read_text(encoding="utf-8")
-    assert "one.example" not in raw and "p1" not in raw
+    assert "one.example" not in raw and secret not in raw
     assert (os.stat(backup).st_mode & 0o777) == 0o600
 
     second = VaultStore(tmp_path / "vault2" / "vault.json", kdf_n=FAST_KDF)
     second.init("master-password-2")
     second.add("two.example", "u2", "p2")
     assert second.import_from(str(backup), "master-password-1") == (1, 0)
-    assert second.get("one.example")["password"] == "p1"
+    assert second.get("one.example")["password"] == secret
     # импорт второго файла с тем же сайтом обновляет запись
     vault.add("two.example", "u2", "p2-new")
     vault.export_to(str(backup))

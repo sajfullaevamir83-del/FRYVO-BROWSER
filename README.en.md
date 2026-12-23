@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 1.7.0** · [Русская версия](README.md)
+**Version 1.8.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -124,8 +124,11 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   ad/tracker domains, ad paths (`/ads/`, `pagead`, etc.) and scripts before
   they are downloaded, so banners cost no RAM or traffic. The built-in list is
   complemented by the optional `~/.config/fryvo/adblock.txt` with one domain or
-  `/path/` per line. The setting is stored in `config.json` and works in
-  private workspaces. Top-level navigation to a page is never blocked.
+  `/path/` per line, including `@@domain` and `@@/path/` exceptions.
+  Lightweight subscriptions (`/fa sub …`) are downloaded by the CLI into a
+  local cache and support domains, hosts lines, `||domain^`, paths and `@@`
+  exceptions. The setting is stored in `config.json` and works in private
+  workspaces. Top-level navigation to a page is never blocked.
 - **RAM indicator** — `RAM 312M` after the workspace name in the prompt;
   `/F RAM [ON|OFF|STATUS]` (`/f memory`) shows combined memory usage (PSS,
   shared pages counted once; RSS is the fallback) of the daemon and
@@ -519,7 +522,8 @@ the next `./run.sh` starts the updated version.
 | `/fn next`, `/fn prev`, `/fn clear` | next/previous match, clear highlighting |
 | `/fz in`, `/fz out`, `/fz reset`, `/fz 150` | page zoom (25–500%); also `Ctrl++`, `Ctrl+-`, `Ctrl+0` |
 | `/fm on`, `/fm off`, `/fm` | page audio: mute, unmute, toggle (also `Ctrl+M`) |
-| `/fa`, `/fa off`, `/fa status`, `/fa reload` | ad blocker: on/off, statistics, reload user list |
+| `/fa`, `/fa off`, `/fa status`, `/fa reload` | ad blocker: on/off, statistics, reload user list and subscriptions |
+| `/fa sub list`, `/fa sub add <url\|file> [name]`, `/fa sub update [name]`, `/fa sub del <name>` | lightweight adblock subscriptions: list, add/update, remove |
 | `/f ram`, `/f ram off`, `/f ram status` | FRYVO and system RAM; prompt indicator |
 | `/f lowram on`, `/f lowram off`, `/f lowram auto`, `/f lowram status` | low-RAM mode for weak machines (1 GB RAM) |
 | `/f play 480 youtube.com/watch?v=…` | play YouTube in external mpv (480p by default) |
@@ -746,7 +750,12 @@ reachable from JavaScript — use `/f clear cookies` (all sites) or
 | `/fa` or `/fa status` | show state, blocked requests since daemon start, and rule count |
 | `/fa on` | enable blocking (saved in `config.json`) |
 | `/fa off` | disable blocking (saved in `config.json`) |
-| `/fa reload` | re-read the user rules file without restarting |
+| `/fa reload` | re-read the user rules file and subscriptions without restarting |
+| `/fa sub list` | show subscriptions, rule counts and update dates |
+| `/fa sub add <url\|file> [name]` | fetch/copy a subscription into the local cache and add it |
+| `/fa sub update [name]` | refresh one or all subscriptions; on failure the old cache stays |
+| `/fa sub del <name>` | remove a subscription and its cache file |
+| `/fa sub l\|a\|u\|d …` | short aliases for list/add/update/del |
 
 - Enabled by default; works in private workspaces too.
 - The built-in list covers popular ad/tracker domains, ad path segments
@@ -756,6 +765,16 @@ reachable from JavaScript — use `/f clear cookies` (all sites) or
   starting with `#` or `!` are ignored. Hosts format (`0.0.0.0 domain`) and
   `||domain^` entries are supported. User rules are **added** to the built-in
   list; built-in rules can only be disabled entirely via `/fa off`.
+  `@@domain` and `@@/path/` lines are exceptions: they take precedence over
+  all blocking rules, including built-in ones.
+- **Lightweight subscriptions**: `/fa sub add <url|file> [name]` accepts an
+  http(s) URL or a local file up to 2 MiB. The CLI stores the text in
+  `~/.config/fryvo/adblock_subs/<name>.txt` and maintains the
+  `adblock_subscriptions.json` registry; the daemon never uses the network and
+  reads only local files. Supported syntax: domains, hosts lines,
+  `||domain^`, path fragments, `@@` exceptions and `$` options (options are
+  dropped); cosmetic `##` rules are ignored. `/fa sub update` refreshes the
+  cache and a failed update keeps the previous rules.
 - Main-frame navigation is never blocked so you can always open a site
   manually.
 - URL match results are cached in a bounded LRU cache (512 entries): repeated
@@ -1124,6 +1143,7 @@ excludes temporary files, locks and exported bookmarks.
 | User profile (name, language) | `~/.config/fryvo/profile.json` |
 | Site permissions | `~/.config/fryvo/permissions.json` |
 | Optional ad blocker list | `~/.config/fryvo/adblock.txt` |
+| Ad blocker subscriptions | `~/.config/fryvo/adblock_subscriptions.json` and `~/.config/fryvo/adblock_subs/` |
 | Browsing history | `~/.local/share/fryvo/profiles/default/history.json` |
 | Bookmarks | `~/.local/share/fryvo/profiles/default/bookmarks.json` |
 | Downloads list | `~/.local/share/fryvo/profiles/default/downloads.json` |

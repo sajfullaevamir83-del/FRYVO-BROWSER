@@ -373,6 +373,7 @@ def _complete_argument(name, sub, token, ctx):
                 ("off", "disable ad blocking"),
                 ("status", "show statistics"),
                 ("reload", "reload user list"),
+                ("sub", "manage lightweight subscriptions"),
             ],
             token,
         )

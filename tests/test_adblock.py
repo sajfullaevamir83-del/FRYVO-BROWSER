@@ -182,3 +182,162 @@ def test_controller_reload_clears_match_cache(tmp_path):
     assert controller._match_cache == {}
     assert controller.should_block(url) is True
     assert controller.status()["blocked"] == 1
+
+
+def test_rules_support_hosts_adblock_patterns_and_exceptions(tmp_path):
+    path = tmp_path / "adblock.txt"
+    path.write_text(
+        "# comment\n"
+        "! comment\n"
+        "||tracker.example^$third-party\n"
+        "@@||ok.tracker.example^\n"
+        "/ads/\n"
+        "@@/ads/private/\n"
+        "0.0.0.0 hosts-ads.example\n"
+        "||path-ads.example/promo/*\n"
+        "example.com##.banner\n"
+        "0.0.0.0 ok.hosts-ads.example\n"
+        "@@||ok.hosts-ads.example^\n",
+        encoding="utf-8",
+    )
+    rules = AdBlockRules(path=path)
+    assert rules.matches("https://tracker.example/x") is True
+    assert rules.matches("https://ok.tracker.example/x") is False
+    assert rules.matches("https://sub.ok.tracker.example/x") is False
+    assert rules.matches("https://other.tracker.example/x") is True
+    assert rules.matches("https://site.example/ads/banner.png") is True
+    assert rules.matches("https://site.example/ads/private/ok") is False
+    assert rules.matches("https://hosts-ads.example/x") is True
+    assert rules.matches("https://ok.hosts-ads.example/x") is False
+    assert rules.matches("https://any.example/promo/1") is True
+    assert rules.matches("https://any.example/article") is False
+    assert path.exists()
+
+
+def test_subscription_store_add_update_remove_and_reload(tmp_path):
+    from fryvo.core.adblock import AdBlockRules, SubscriptionStore
+
+    registry = tmp_path / "config" / "adblock_subscriptions.json"
+    cache_dir = tmp_path / "config" / "adblock_subs"
+    source = tmp_path / "source.txt"
+    source.write_text(
+        "sub-ads.example\n@@||allowed.sub-ads.example^\n/ads/\n",
+        encoding="utf-8",
+    )
+    store = SubscriptionStore(registry_path=registry, cache_dir=cache_dir)
+    assert store.entries() == []
+    entry = store.add(str(source), "My List")
+    assert entry["name"] == "my-list"
+    assert (registry.stat().st_mode & 0o777) == 0o600
+    assert (tmp_path / "config" / "adblock_subs" / "my-list.txt").exists()
+    assert (registry.stat().st_mode & 0o777) == 0o600
+    assert store.get("my-list")["source"] == str(source)
+
+    import pytest
+
+    with pytest.raises(ValueError):
+        store.add(str(source), "My List")
+
+    rules = AdBlockRules(
+        path=tmp_path / "missing.txt", registry_path=registry
+    )
+    assert rules.subscription_files == [entry["file"]]
+    assert rules.matches("https://sub-ads.example/x") is True
+    assert rules.matches("https://allowed.sub-ads.example/x") is False
+    assert rules.matches("https://site.example/ads/x") is True
+
+    source.write_text("new-ads.example\n", encoding="utf-8")
+    results = store.update("my-list")
+    assert results == [("my-list", True, None)]
+    rules = AdBlockRules(
+        path=tmp_path / "missing.txt", registry_path=registry
+    )
+    assert rules.matches("https://new-ads.example/x") is True
+    assert rules.matches("https://sub-ads.example/x") is False
+
+    with pytest.raises(ValueError):
+        store.update("missing")
+
+    removed = store.remove("my-list")
+    assert removed["name"] == "my-list"
+    assert store.entries() == []
+    assert not (tmp_path / "config" / "adblock_subs" / "my-list.txt").exists()
+    assert store.remove("my-list") is None
+
+
+def test_subscription_update_failure_keeps_previous_cache(tmp_path):
+    from fryvo.core.adblock import AdBlockRules, SubscriptionStore
+
+    registry = tmp_path / "adblock_subscriptions.json"
+    source = tmp_path / "list.txt"
+    source.write_text("old-ads.example\n", encoding="utf-8")
+    store = SubscriptionStore(registry_path=registry)
+    entry = store.add(str(source))
+    assert entry["name"] == "list"
+
+    source.unlink()
+    results = store.update()
+    assert len(results) == 1
+    name, ok, error = results[0]
+    assert (name, ok) == ("list", False)
+    assert error.startswith(f"cannot read {source}:")
+    assert AdBlockRules(
+        path=tmp_path / "missing.txt", registry_path=registry
+    ).matches("https://old-ads.example/x") is True
+
+
+def test_subscription_url_fetch_and_size_limit(monkeypatch):
+    import io
+    from urllib.request import urlopen
+
+    from fryvo.core import adblock
+
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    seen = []
+
+    def fake_urlopen(request, timeout):
+        seen.append((request.full_url, timeout))
+        return Response(b"||url-ads.example^\n")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    text = adblock._fetch_subscription_text("https://lists.example/ads.txt")
+    assert "url-ads.example" in text
+    assert seen == [("https://lists.example/ads.txt", 10.0)]
+
+    def oversized(request, timeout):
+        return Response(b"x" * (adblock.MAX_SUBSCRIPTION_BYTES + 1))
+
+    monkeypatch.setattr("urllib.request.urlopen", oversized)
+    try:
+        adblock._fetch_subscription_text("https://lists.example/big.txt")
+    except ValueError as exc:
+        assert "larger than" in str(exc)
+    else:
+        raise AssertionError("oversized subscription was accepted")
+
+    big = adblock.Path(adblock.__file__).with_name("adblock.py")
+    monkeypatch.setattr(adblock, "MAX_SUBSCRIPTION_BYTES", 10)
+    try:
+        adblock._fetch_subscription_text(str(big))
+    except ValueError as exc:
+        assert "larger than" in str(exc)
+    else:
+        raise AssertionError("oversized local file was accepted")
+
+
+def test_count_rules_file(tmp_path):
+    from fryvo.core.adblock import count_rules_file
+
+    path = tmp_path / "list.txt"
+    path.write_text(
+        "||ads.example^\n@@||ok.ads.example^\n/ads/\n@@/ads/ok/\n",
+        encoding="utf-8",
+    )
+    assert count_rules_file(path) == 4
+    assert count_rules_file(tmp_path / "missing.txt") == 0

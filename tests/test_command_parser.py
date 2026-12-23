@@ -1156,3 +1156,67 @@ def test_workspace_close_confirms_and_sleep_routes_without_delete(parser):
     term.lines.clear()
     p.parse("/fwd nope")
     assert len(term.confirm_questions) == before
+
+
+def test_adblock_subscriptions_via_parser(parser, tmp_path, monkeypatch):
+    p, term = parser
+    calls = []
+    source = tmp_path / "list.txt"
+    source.write_text("sub-ads.example\n", encoding="utf-8")
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        if request.get("action") == "adblock_reload":
+            return {"status": "ok", "enabled": True, "blocked": 0, "rules": 77}
+        return {"status": "error", "msg": "no daemon"}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    p.parse(f"/fa sub add {source} mylist")
+    out = term.output()
+    assert "Added subscription 'mylist' (1 rule(s))" in out
+    assert calls[-1] == {"action": "adblock_reload"}
+    assert "Ad block rules reloaded: 77 rule(s)." in out
+
+    term.lines.clear()
+    p.parse("/fa sub list")
+    assert "Adblock subscriptions (1):" in term.output()
+    assert "mylist  rules=1" in term.output()
+    assert str(source) in term.output()
+
+    source.write_text("other-ads.example\n\n", encoding="utf-8")
+    calls.clear()
+    term.lines.clear()
+    p.parse("/fa sub update mylist")
+    assert "Updated subscription 'mylist'." in term.output()
+    assert calls[-1] == {"action": "adblock_reload"}
+
+    term.lines.clear()
+    p.parse("/f adblock subscription update nope")
+    assert "Error: no subscription 'nope'" in term.output()
+
+    calls.clear()
+    term.lines.clear()
+    p.parse("/fa sub del mylist")
+    assert "Removed subscription 'mylist'." in term.output()
+    assert calls[-1] == {"action": "adblock_reload"}
+    p.parse("/fa sub del mylist")
+    assert "No subscription 'mylist'." in term.output()
+    p.parse("/fa sub bogus")
+    assert "Usage: /F ADBLOCK SUB" in term.output()
+    p.parse("/fa sub list")
+    assert "No adblock subscriptions." in term.output()
+    p.parse("/fa sub add missing-file.txt")
+    assert "Error: failed to add subscription:" in term.output()
+
+
+def test_adblock_subscription_reload_when_daemon_down(parser, tmp_path, monkeypatch):
+    p, term = parser
+    source = tmp_path / "list.txt"
+    source.write_text("ads.example\n", encoding="utf-8")
+    monkeypatch.setattr(
+        cp_module,
+        "send_ipc",
+        lambda request, timeout=2.0: {"status": "error", "msg": "no daemon"},
+    )
+    p.parse(f"/fa sub add {source}")
+    assert "will apply on the next start" in term.output()

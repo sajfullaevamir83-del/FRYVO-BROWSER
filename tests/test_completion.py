@@ -344,7 +344,9 @@ def test_word_start():
 
 
 def test_adblock_and_ram_argument_completion():
-    assert texts(complete("/fa ", 4, CTX)) == ["on", "off", "status", "reload"]
+    assert texts(complete("/fa ", 4, CTX)) == [
+        "on", "off", "status", "reload", "sub"
+    ]
     assert texts(complete("/fa o", 5, CTX)) == ["on", "off"]
     assert texts(complete("/f adblock r", 13, CTX)) == ["reload"]
     assert complete("/fa on ", 7, CTX) == []
