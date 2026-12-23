@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Версия 1.8.0** · [English version](README.en.md)
+**Версия 1.8.2** · [English version](README.en.md)
 
 Терминальный браузер: страницы открываются в настоящем окне на QtWebEngine
 (Chromium), а управление идёт командами из терминала — в стиле vim
