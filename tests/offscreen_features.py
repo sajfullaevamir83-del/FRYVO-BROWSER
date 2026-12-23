@@ -320,8 +320,9 @@ def main():
         shortcut.key().toString()
         for shortcut in win.findChildren(QShortcut)
     }
-    assert "Ctrl+Shift+R" in shortcuts, shortcuts
-    assert "Ctrl+M" in shortcuts, shortcuts
+    for expected in ("F5", "Ctrl+R", "Alt+Left", "Alt+Right",
+                     "Ctrl+Shift+R", "Ctrl+M"):
+        assert expected in shortcuts, (expected, shortcuts)
 
     # 1. Обычная загрузка страницы через CLI.
     run_and_wait_load(win, lambda: parser.parse(f"/fg {base}/page"))

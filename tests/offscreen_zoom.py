@@ -149,7 +149,10 @@ def main():
     assert res["status"] == "error", res
 
     keys = {shortcut.key().toString() for shortcut in win.findChildren(QShortcut)}
-    for expected in ("Ctrl++", "Ctrl+-", "Ctrl+0"):
+    for expected in (
+        "Ctrl++", "Ctrl+-", "Ctrl+0",
+        "F5", "Ctrl+R", "Alt+Left", "Alt+Right", "Ctrl+Shift+R", "Ctrl+M",
+    ):
         assert expected in keys, (expected, keys)
 
     print("zoom offscreen OK")

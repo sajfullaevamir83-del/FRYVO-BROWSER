@@ -1588,6 +1588,7 @@ NAVIGATION
   /f reload hard             reload the page bypassing the http cache
   /f hardreload[u]           short form of /f reload hard; also Ctrl+Shift+R
   /f stop[t]                 stop loading the current page
+  Window hotkeys: F5/Ctrl+R reload, Alt+Left/Alt+Right back/forward.
   How it works: the QtWebEngine daemon opens pages in the active workspace.
   Only successful loads are written to history; Back/Forward do not create
   duplicates. A hidden workspace page is discarded from RAM and restored

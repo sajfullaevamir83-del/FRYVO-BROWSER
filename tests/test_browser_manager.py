@@ -117,6 +117,20 @@ def test_load_failure_sets_last_error_and_success_clears(monkeypatch):
     assert recorded == ["https://bad.example"]
 
 
+def test_navigation_shortcuts_map_to_window_methods():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    assert dict(bm.NAVIGATION_SHORTCUTS) == {
+        "F5": "reload",
+        "Ctrl+R": "reload",
+        "Alt+Left": "back",
+        "Alt+Right": "forward",
+    }
+    for handler in set(dict(bm.NAVIGATION_SHORTCUTS).values()):
+        assert callable(getattr(bm.SessionWindow, handler))
+
+
 def test_stop_and_hard_reload_trigger_web_actions():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from fryvo import browser_manager as bm

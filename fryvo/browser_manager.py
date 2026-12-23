@@ -780,6 +780,14 @@ def _find_on_page(page, text, backward=False, timeout_ms=FIND_TIMEOUT_MS):
     }
 
 
+# Клавиши навигации в окне: последовательность -> имя метода SessionWindow.
+NAVIGATION_SHORTCUTS = (
+    ("F5", "reload"),
+    ("Ctrl+R", "reload"),
+    ("Alt+Left", "back"),
+    ("Alt+Right", "forward"),
+)
+
 AUTOFILL_TIMEOUT_MS = 1500
 
 
@@ -947,6 +955,11 @@ class SessionWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+="), self).activated.connect(self.zoom_in)
         QShortcut(QKeySequence("Ctrl+-"), self).activated.connect(self.zoom_out)
         QShortcut(QKeySequence("Ctrl+0"), self).activated.connect(self.zoom_reset)
+        # Навигация: F5/Ctrl+R — обновить, Alt+Left/Right — назад/вперёд.
+        for sequence, handler in NAVIGATION_SHORTCUTS:
+            QShortcut(QKeySequence(sequence), self).activated.connect(
+                getattr(self, handler)
+            )
         # Жёсткая перезагрузка мимо кеша: Ctrl+Shift+R
         QShortcut(QKeySequence("Ctrl+Shift+R"), self).activated.connect(self.hard_reload)
         # Беззвучный режим страницы: Ctrl+M

@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 1.4.0** · [Русская версия](README.md)
+**Version 1.5.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -135,6 +135,8 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   `/F RELOAD HARD`, `/F HARDRELOAD` (`/fu`) and `Ctrl+Shift+R` reload bypassing
   the cache. These use the existing page's standard `WebAction`s — no new
   windows or renderer processes are created.
+- **Keyboard navigation** — `F5`/`Ctrl+R` reload the page, `Alt+Left`/
+  `Alt+Right` move back/forward in history.
 - **Fullscreen** — F11 and page player fullscreen buttons.
 - **Low RAM footprint** — one renderer process for all workspaces, GPU/WebGL
   disabled by default, Chromium spellcheck and background services disabled;
@@ -509,7 +511,7 @@ the next `./run.sh` starts the updated version.
 | `example.com` | open an address (URL is auto-detected; plain text is not searched — use `/fs`) |
 | `/fg example.com` | go to an address (`/F GO`) |
 | `/fs query` | search with the current engine; `/fs` without a query enters search mode |
-| `/fb`, `/ff`, `/fr` | back, forward, reload |
+| `/fb`, `/ff`, `/fr` | back, forward, reload (also `Alt+Left`, `Alt+Right`, `F5`/`Ctrl+R`) |
 | `/ft`, `/fu`, `/f reload hard` | stop loading; reload bypassing cache (also `Ctrl+Shift+R`) |
 | `/fbb`, `/f3b`, `/fbr` | chains: back twice, back 3 times, back then reload |
 | `/fn text`, `/f find text` | find text on the page |
@@ -1081,10 +1083,15 @@ starting the CLI again. `/f exit` (`/fx`) stops everything.
 | `Ctrl++`, `Ctrl+=` | zoom in |
 | `Ctrl+-` | zoom out |
 | `Ctrl+0` | reset zoom to 100% |
+| `F5`, `Ctrl+R` | reload the page |
+| `Alt+Left` | go back in page history |
+| `Alt+Right` | go forward in page history |
 | `Ctrl+Shift+R` | reload bypassing cache |
 | `Ctrl+M` | toggle page audio (mute/unmute) |
 
-Page fullscreen buttons (video players) and site fullscreen requests are
+Navigation keys (`F5`, `Ctrl+R`, `Alt+Left`, `Alt+Right`) call the same
+`reload()`, `back()` and `forward()` methods as `/f reload`, `/f back` and
+`/f forward`, and create no new windows or processes. Page fullscreen buttons (video players) and site fullscreen requests are
 supported too. Requests for geolocation, camera, microphone and other
 permissions are denied by default (there is no confirmation dialog in a
 terminal); the denial is logged in `daemon.log`.
