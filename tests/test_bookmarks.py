@@ -289,3 +289,23 @@ def test_import_error_paths(tmp_path):
     mgr.export("", term)
     assert "Usage: /F BOOKMARK EXPORT [file]" in term.output()
     assert mgr.entries() == []
+
+
+def test_rename_bookmark_and_errors(tmp_path):
+    mgr, term = make(tmp_path)
+    mgr.add("example.com", "Old", term)
+    mgr.add("https://ya.ru", "", term)
+    term.lines.clear()
+
+    mgr.rename(2, "  Yandex   Search ", term)
+    assert "Renamed bookmark #2: Yandex Search — https://ya.ru" in term.output()
+    assert mgr.entries()[1]["title"] == "Yandex Search"
+
+    term.lines.clear()
+    mgr.rename(2, "Yandex Search", term)
+    assert "already titled" in term.output()
+    mgr.rename(9, "Nope", term)
+    assert "No bookmark #9." in term.output()
+    mgr.rename(1, "   ", term)
+    assert "Error: title cannot be empty." in term.output()
+    assert mgr.entries()[0]["title"] == "Old"

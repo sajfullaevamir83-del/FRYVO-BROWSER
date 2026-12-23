@@ -248,3 +248,25 @@ def test_migration_does_not_clobber_config_changes_from_another_terminal(tmp_pat
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert "history" not in saved
     assert saved["sessions"] == ["main", "work"]
+
+
+def test_search_matches_case_insensitively_newest_first(tmp_path):
+    history = make_history(tmp_path)
+    history.record("main", "https://alpha.example/Start")
+    history.record("main", "https://beta.example")
+    history.record("main", "https://gamma.example/ALPHA")
+    history.record("work", "https://alpha.example/work")
+
+    matches = history.search("main", "alpha")
+    assert matches == [
+        (3, "main", "https://gamma.example/ALPHA"),
+        (1, "main", "https://alpha.example/Start"),
+    ]
+    assert history.search("main", "missing") == []
+    assert history.search("main", "   ") == []
+    all_matches = history.search("main", "alpha", all_workspaces=True)
+    assert all_matches == [
+        (3, "main", "https://gamma.example/ALPHA"),
+        (1, "main", "https://alpha.example/Start"),
+        (1, "work", "https://alpha.example/work"),
+    ]

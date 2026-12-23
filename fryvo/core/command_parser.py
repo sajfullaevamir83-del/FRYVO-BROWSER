@@ -102,6 +102,7 @@ class CommandParser:
         "G": "GO",
         "C": "CLEAR",
         "D": "DEL",
+        "F": "FIND",
     }
 
     BOOKMARK_ALIASES = {
@@ -112,6 +113,7 @@ class CommandParser:
         "C": "CLEAR",
         "X": "EXPORT",
         "I": "IMPORT",
+        "R": "RENAME",
     }
 
     DOWNLOAD_ALIASES = {
@@ -372,6 +374,8 @@ class CommandParser:
             self.cmd_history_clear(sub_args)
         elif cmd_full == "HISTORY_DEL":
             self.cmd_history_del(sub_args)
+        elif cmd_full == "HISTORY_FIND":
+            self.cmd_history_find(sub_args)
         elif cmd_full == "BOOKMARK_ADD":
             self.cmd_bookmark_add(sub_args)
         elif cmd_full == "BOOKMARK_LIST":
@@ -389,6 +393,8 @@ class CommandParser:
             self.cmd_bookmark_export(sub_args)
         elif cmd_full == "BOOKMARK_IMPORT":
             self.cmd_bookmark_import(sub_args)
+        elif cmd_full == "BOOKMARK_RENAME":
+            self.cmd_bookmark_rename(sub_args)
         elif cmd_full == "DOWNLOAD":
             self.term.print(
                 "Usage: /F DOWNLOAD LIST [all] | CANCEL [number] | "
@@ -563,6 +569,59 @@ class CommandParser:
         ):
             return self.term.print("Cancelled.")
         self.history.delete_entry(ws, index, self.term)
+
+    def cmd_history_find(self, args):
+        if self._private_no_history():
+            return
+        raw = (args or "").strip()
+        usage = "Usage: /F HISTORY FIND [--all] <text>"
+        if not raw:
+            return self.term.print(usage)
+        all_workspaces = False
+        if raw.lower().startswith("--all") and (
+            len(raw) == 5 or raw[5].isspace()
+        ):
+            all_workspaces = True
+            raw = raw[5:].strip()
+        if not raw:
+            return self.term.print(usage)
+        results = self.history.search(
+            self.sm.active_session, raw, all_workspaces=all_workspaces
+        )
+        if not results:
+            scope = "all workspaces" if all_workspaces else (
+                f"workspace '{self.sm.active_session}'"
+            )
+            return self.term.print(f"No history matches '{raw}' in {scope}.")
+        if all_workspaces:
+            self.term.print(
+                f"History matches for '{raw}' across all workspaces "
+                f"({len(results)}, most recent first):\n"
+            )
+            for index, name, url in results:
+                self.term.print(f"  [{name}] #{index:<3}  {url}")
+        else:
+            self.term.print(
+                f"History matches for '{raw}' in workspace "
+                f"'{self.sm.active_session}' ({len(results)}, most recent first):\n"
+            )
+            for index, _name, url in results:
+                self.term.print(f"  {index:>3}  {url}")
+
+    def cmd_bookmark_rename(self, args):
+        raw = (args or "").strip()
+        usage = "Usage: /F BOOKMARK RENAME <number> <title>"
+        parts = raw.split(None, 1)
+        if len(parts) < 2 or not parts[0].isdigit():
+            return self.term.print(usage)
+        try:
+            index = int(parts[0])
+        except ValueError:
+            return self.term.print(usage)
+        title = parts[1].strip()
+        if not title:
+            return self.term.print(usage)
+        self.bookmarks.rename(index, title, self.term)
 
     def cmd_bookmark_add(self, args):
         args = (args or "").strip()
@@ -1650,6 +1709,8 @@ HISTORY
   /f history[y] go[g] <number>       open an entry by number (no duplicate)
   /f history[y] del[d] <n> [name]    delete one entry
   /f history[y] clear[c] [name|all]  clear one workspace or all history
+  /f history[y] find[f] [--all] <text>  search URLs (case-insensitive);
+                                     --all searches every workspace
   How it works: the daemon records every successful load, including clicks
   on links inside the page; failed loads and Back/Forward are not recorded.
 
@@ -1665,6 +1726,7 @@ BOOKMARKS
   /f bookmark[k] import[i] <file>      read a JSON file and merge it into
                                        the list (titles of existing
                                        bookmarks are updated)
+  /f bookmark[k] rename[r] <n> <title> change the title of a bookmark
   How it works: bookmarks are stored and read only by the CLI (JSON on
   disk), so the browser daemon spends no RAM on them; go uses normal
   navigation and records the visit in the workspace history. export and

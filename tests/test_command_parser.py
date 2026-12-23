@@ -563,6 +563,57 @@ def test_bookmark_commands_and_go(parser, monkeypatch):
     assert p.bookmarks.entries() == []
 
 
+def test_history_find_and_bookmark_rename_via_parser(parser):
+    p, term = parser
+    p.history.record("main", "https://alpha.example/start")
+    p.history.record("main", "https://beta.example")
+    p.history.record("main", "https://gamma.example/alpha")
+    p.history.record("work", "https://alpha.example/work")
+
+    p.parse("/fyf alpha")
+    out = term.output()
+    assert "History matches for 'alpha'" in out
+    assert "  3  https://gamma.example/alpha" in out
+    assert "  1  https://alpha.example/start" in out
+    assert "https://beta.example" not in out
+
+    term.lines.clear()
+    p.parse("/f history find --all alpha")
+    out = term.output()
+    assert "across all workspaces (3" in out
+    assert "[work] #1" in out
+    assert "https://alpha.example/work" in out
+
+    term.lines.clear()
+    p.parse("/fyf missing")
+    assert "No history matches 'missing'" in term.output()
+    p.parse("/f history find")
+    assert "Usage: /F HISTORY FIND" in term.output()
+    p.parse("/fyf --all")
+    assert "Usage: /F HISTORY FIND" in term.output()
+
+    # Приватное пространство истории не имеет.
+    p.sm.private.add("secret")
+    p.sm.active_session = "secret"
+    term.lines.clear()
+    p.parse("/fyf alpha")
+    assert "Private workspaces keep no history." in term.output()
+    p.sm.active_session = "main"
+
+    term.lines.clear()
+    p.parse("/fka example.com Old Title")
+    p.parse("/fkr 1 New Title")
+    assert "Renamed bookmark #1: New Title — http://example.com" in term.output()
+    assert p.bookmarks.entries()[0]["title"] == "New Title"
+    term.lines.clear()
+    p.parse("/f bookmark rename 1")
+    assert "Usage: /F BOOKMARK RENAME <number> <title>" in term.output()
+    p.parse("/f bookmark rename abc Title")
+    assert "Usage: /F BOOKMARK RENAME <number> <title>" in term.output()
+    p.parse("/f bookmark rename 99 Title")
+    assert "No bookmark #99." in term.output()
+
+
 def test_bookmark_add_invalid_url_via_parser(parser):
     p, term = parser
     p.parse("/fka not a url")

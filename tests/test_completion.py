@@ -105,6 +105,8 @@ def test_bookmark_commands_and_arguments():
     assert meta_of(complete("/fk", 3, ctx), "/fkx") == "bookmark export"
     assert "/fki" in items
     assert meta_of(complete("/fk", 3, ctx), "/fki") == "bookmark import"
+    assert "/fkr" in items
+    assert meta_of(complete("/fk", 3, ctx), "/fkr") == "bookmark rename"
     assert texts(complete("/f book", 7, ctx)) == ["bookmark"]
 
     go = complete("/fkg ", 5, ctx)
@@ -114,6 +116,8 @@ def test_bookmark_commands_and_arguments():
     assert texts(complete("/f bookmark del 2", 17, ctx)) == ["2"]
     assert texts(complete("/fkg 1", 6, ctx)) == ["1"]
     assert complete("/fkg x", 6, ctx) == []
+    assert texts(complete("/fkr ", 5, ctx)) == ["1", "2"]
+    assert texts(complete("/fy", 3, ctx)) and "/fyf" in texts(complete("/fy", 3, ctx))
     assert complete("/fk list ", 9, ctx) == []
 
 

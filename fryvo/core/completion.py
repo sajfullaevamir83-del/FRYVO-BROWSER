@@ -403,7 +403,7 @@ def _complete_argument(name, sub, token, ctx):
         candidates = [(url, "history") for url in history]
         return _filter_candidates(candidates, token)
 
-    if name == "bookmark" and sub in ("go", "del"):
+    if name == "bookmark" and sub in ("go", "del", "rename"):
         bookmarks = _ctx_get(ctx, "bookmarks", []) or []
         candidates = []
         for index, entry in enumerate(bookmarks, 1):

@@ -62,6 +62,7 @@ GROUPS = {
         "c": ("clear", None),
         "x": ("export", "opt"),   # файл необязателен: путь по умолчанию
         "i": ("import", "arg"),
+        "r": ("rename", "arg"),
     }),
     "e": ("engine", {
         "l": ("list", None),
@@ -82,6 +83,7 @@ GROUPS = {
         "g": ("go", "arg"),
         "c": ("clear", "opt"),
         "d": ("del", "arg"),
+        "f": ("find", "arg"),
     }),
     "d": ("download", {
         "l": ("list", "opt"),

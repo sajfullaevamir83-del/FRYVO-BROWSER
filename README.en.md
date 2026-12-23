@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 1.5.0** · [Русская версия](README.md)
+**Version 1.6.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -61,12 +61,13 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   can be overridden too), removing engines (including built-ins), and `/FS`
   search mode. Alias names are reserved.
 - **History** — per normal workspace: list, go to an entry, delete an entry,
-  clear.
+  clear, and search URLs (`/f history find`).
 - **Bookmarks** — one shared numbered list in `bookmarks.json` for all
-  workspaces: add with a title, list, open, delete, clear, plus JSON export and
-  import (`/fkx`, `/fki`) for moving bookmarks to another machine. They are
-  stored and read only by the CLI; the daemon and QtWebEngine know nothing
-  about them, so browser RAM usage is unaffected.
+  workspaces: add with a title, list, open, rename (`/f bookmark rename`),
+  delete, clear, plus JSON export and import (`/fkx`, `/fki`) for moving
+  bookmarks to another machine. They are stored and read only by the CLI; the
+  daemon and QtWebEngine know nothing about them, so browser RAM usage is
+  unaffected.
 - **Protection against accidental deletion** — deleting a workspace, signing
   out of the profile, clearing history/bookmarks, deleting a bookmark, a vault
   entry or a search engine requires explicit `y/yes/да` confirmation (default
@@ -825,6 +826,11 @@ History is kept per normal workspace; private workspaces keep none.
 | `/fyg <number>` (`/f history go`) | open an entry by number (does not duplicate it in history) |
 | `/fyd <number> [workspace]` (`/f history del`) | delete an entry; workspace can be given for a closed/different workspace |
 | `/fyc [name\|all]` (`/f history clear`) | clear history of the current workspace, a named workspace, or all (`all`) |
+| `/fyf [--all] <text>` (`/f history find`) | find entries whose URL contains the text (case-insensitive); `--all` searches all workspaces |
+
+Search prints matches newest first with their original numbers, so a match can
+be opened with `/fyg <number>` or deleted with `/fyd <number>`. With `--all`
+the workspace name is shown before the number.
 
 Numbering starts at 1; entries are listed oldest first (newest at the bottom).
 Up to 500 entries per workspace are kept; oldest are dropped when full. Only
@@ -849,6 +855,7 @@ CLI (the daemon and QtWebEngine know nothing about bookmarks).
 | `/fkc` (`/f bookmark clear`) | clear all bookmarks |
 | `/fkx [file]` (`/f bookmark export`) | export to a JSON file; default `~/fryvo-bookmarks.json` |
 | `/fki <file>` (`/f bookmark import`) | import a JSON file and merge with the current list |
+| `/fkr <number> <title>` (`/f bookmark rename`) | change a bookmark's title |
 
 - Maximum 500 bookmarks.
 - URLs are normalized (`example.com` → `http://example.com`); titles collapse

@@ -187,6 +187,25 @@ class BookmarkManager:
                 return term.print("Error: failed to save bookmarks.")
         term.print(f"Deleted bookmark #{index}: {self._label(entry)}")
 
+    def rename(self, index, title, term):
+        """Изменить название закладки по её номеру."""
+        title = " ".join((title or "").split())
+        with self._locked():
+            entries = self._load()
+            if index < 1 or index > len(entries):
+                return term.print(f"No bookmark #{index}.")
+            if not title:
+                return term.print("Error: title cannot be empty.")
+            entry = entries[index - 1]
+            if entry["title"] == title:
+                return term.print(
+                    f"Bookmark #{index} is already titled: {self._label(entry)}"
+                )
+            entry["title"] = title
+            if not self._write(entries):
+                return term.print("Error: failed to save bookmarks.")
+        term.print(f"Renamed bookmark #{index}: {self._label(entry)}")
+
     def clear(self, term):
         with self._locked():
             if not self._write([]):

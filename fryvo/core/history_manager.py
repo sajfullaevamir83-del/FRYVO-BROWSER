@@ -170,6 +170,30 @@ class HistoryManager:
         self.data = self._load()
         return list(reversed(self.data.get(session, [])))
 
+    def search(self, session, query, all_workspaces=False):
+        """Найти URL с подстрокой query (без учёта регистра).
+
+        Возвращает список (номер_в_истории, workspace, url), свежие сверху.
+        Номера совпадают с /F HISTORY LIST и /F HISTORY GO.
+        """
+        q = (query or "").strip().lower()
+        if not q:
+            return []
+        with self._locked():
+            data = self._load()
+            self.data = data
+        if all_workspaces:
+            scopes = list(data.items())
+        else:
+            scopes = [(session, data.get(session, []))]
+        results = []
+        for name, entries in scopes:
+            for index in range(len(entries), 0, -1):
+                url = entries[index - 1]
+                if q in url.lower():
+                    results.append((index, name, url))
+        return results
+
     def delete_entry(self, session, index, term):
         with self._locked():
             self.data = self._load()
