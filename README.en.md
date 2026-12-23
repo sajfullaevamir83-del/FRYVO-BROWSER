@@ -44,15 +44,18 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   the active workspace shown in the prompt. Closing a window does not delete the
   workspace: it stays in `/fwl` asleep — its page is discarded
   (`LifecycleState.Discarded`), not rendered and holding no renderer memory;
-  `/fwu <name>` wakes it. A created but never-opened workspace gets a window
-  only on first use/go.
+  `/fwu <name>` wakes it. `/fws <name>` (`/f workspace sleep`) explicitly closes
+  the window while keeping the workspace; `/fwd <name>` deletes a workspace only
+  after confirmation. A created but never-opened workspace gets a window only
+  on first use/go.
 - **Private workspaces** — separate cookies, no history, everything is wiped
-  when FRYVO stops; closing a private workspace window immediately wipes its
-  cookies/cache and releases the profile (the name stays in the current CLI,
-  and reopening starts a clean session). A file downloaded in a private
-  workspace is saved to the downloads folder but is not added to the shared
-  `/fdl` list; private page URLs are not written to history or regular
-  `daemon.log` messages.
+  when FRYVO stops; closing a private workspace window (or `/fwd`) immediately
+  wipes its cookies/cache and releases the profile (the name stays in the
+  current CLI, and reopening starts a clean session). `/fws` on a private
+  workspace closes its window but keeps the session in memory until the daemon
+  stops. A file downloaded in a private workspace is saved to the downloads
+  folder but is not added to the shared `/fdl` list; private page URLs are not
+  written to history or regular `daemon.log` messages.
 - **Search** — built-in engines (google, duckduckgo, bing, yandex), short
   aliases (`ddg`, `g`, `b`, `y`), custom engines via `/F ENGINE ADD` (built-ins
   can be overridden too), removing engines (including built-ins), and `/FS`
@@ -64,6 +67,10 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   import (`/fkx`, `/fki`) for moving bookmarks to another machine. They are
   stored and read only by the CLI; the daemon and QtWebEngine know nothing
   about them, so browser RAM usage is unaffected.
+- **Protection against accidental deletion** — deleting a workspace, signing
+  out of the profile, clearing history/bookmarks, deleting a bookmark, a vault
+  entry or a search engine requires explicit `y/yes/да` confirmation (default
+  `N`; `n`, Enter, EOF or Ctrl+C cancels).
 - **Password vault** — local encrypted safe for passwords: `scrypt` derives
   the key from the master password and `AES-256-GCM` encrypts the whole file
   (even site names and logins). The master password and entry passwords are
@@ -504,7 +511,7 @@ the next `./run.sh` starts the updated version.
 | `/f play 480 youtube.com/watch?v=…` | play YouTube in external mpv (480p by default) |
 | `/fwc study` | create workspace `study` (`/F WORKSPACE CREATE`) |
 | `/fwp` | create a private workspace |
-| `/fwl`, `/fwu study`, `/fwd study` | list, switch/wake, close workspace |
+| `/fwl`, `/fwu study`, `/fws study`, `/fwd study` | list, switch/wake, close window without deleting, delete workspace (with confirmation) |
 | `/fyl`, `/fyg 3`, `/fyd 3`, `/fyc` | history: list, open #3, delete #3, clear |
 | `/fka example.com Example` | add a bookmark (`/F BOOKMARK ADD`) |
 | `/fkl`, `/fkg 1`, `/fkd 1`, `/fkc` | bookmarks: list, open #1, delete #1, clear |
@@ -518,7 +525,7 @@ the next `./run.sh` starts the updated version.
 | `/fdl`, `/fdl all` | downloaded files: latest 20, full history |
 | `/fes ddg` | choose engine (`/F ENGINE SET`) |
 | `/fea name https://…?q={q}` | add a custom engine |
-| `/fp` | profile: name, language, sign out |
+| `/fp` | profile: name, language, sign out (with confirmation) |
 | `/fi` | status: workspace, URL, engine, zoom, audio, window state, RAM, ad blocker |
 | `/fv` | FRYVO version |
 | `/fh` | full help |
@@ -672,14 +679,15 @@ command returns `No open window for workspace '…'`.
 | `/fp` (`/f profile`) | show the profile card: name, language, engine |
 | `/fp set name <name>` | change the name (up to 32 characters, whitespace normalized) |
 | `/fp set lang <code>` | page language: `ru`, `en`, `ky`, `kk`, `uk`, `de`, `fr`, `es`, `tr`, `ru-RU`, etc.; `auto`/`default`/`off` = system default |
-| `/fp logout` | sign out of all accounts in the shared profile |
+| `/fp logout` | sign out of all accounts in the shared profile (asks for confirmation) |
 
 `set lang` immediately updates `Accept-Language` on the shared profile and all
 open private profiles and reloads open `http/https` pages — no restart needed.
-Language codes are normalized (`ru_ru` → `ru-RU`). Logout clears cookies, HTTP
-cache and visited links of the shared profile; some sites may also store data
-in local storage/IndexedDB, which the CLI warns about. The profile is stored in
-`~/.config/fryvo/profile.json`.
+Language codes are normalized (`ru_ru` → `ru-RU`). Before logout the CLI shows
+a warning and requires `y/yes/да`; if confirmed it clears cookies, HTTP cache,
+visited links, `localStorage`/`sessionStorage`, IndexedDB, Service Worker and
+other local storage of the shared profile. The user profile (name/language) is
+stored in `~/.config/fryvo/profile.json`.
 
 ### Ad blocker
 
@@ -715,7 +723,8 @@ private workspaces are isolated.
 | `/fwp [name]` (`/f workspace private`) | create a private workspace; without a name, `private1`, `private2`, … are chosen automatically |
 | `/fwl` (`/f workspace list`) | list workspaces |
 | `/fwu <name>` (`/f workspace use`) | switch to a workspace, show/wake its window |
-| `/fwd <name>` (`/f workspace close`) | close a workspace (the active one can be closed too) |
+| `/fws <name>` (`/f workspace sleep`) | close the workspace window without deleting it: it stays in the list and config |
+| `/fwd <name>` (`/f workspace close`) | delete a workspace and its saved state (the active one can be deleted too; asks for confirmation) |
 
 Workspace names: Latin letters, digits, `-` and `_` (`study`, `work-2`).
 Spaces and non-ASCII letters are not allowed. The old `/f session …` command
@@ -727,15 +736,19 @@ How it works:
   and CLI memory. The Qt window and `QWebEnginePage` are created on first
   `/fwu`, `/fg`, or another action that needs a window. A created but unopened
   workspace therefore holds no renderer memory.
-- **Sleeping workspaces.** Closing a normal workspace window (window close
-  button or `/fwd <name>`) does not remove the workspace: its page switches to
-  `LifecycleState.Discarded`, the window hides, and the renderer frees memory.
+- **Sleeping workspaces.** Closing a normal workspace window with the close
+  button or `/fws <name>` (`/f workspace sleep`) does not remove the workspace:
+  its page switches to `LifecycleState.Discarded` (in low-RAM mode it is fully
+  destroyed after 2 seconds), the window hides, and the renderer frees memory.
   `/fwl` keeps showing it with `(sleeping)`, `/fi` shows
   `Window: sleeping (page discarded)`, and `/fwu <name>` wakes the page. The
-  last URL, zoom and mute state are restored on the next launch.
-- **Closing the active workspace.** The CLI automatically switches to another
-  workspace (preferring the last normal one). The last normal workspace cannot
-  disappear: if you close it, an empty `main` is recreated in its place.
+  last URL, zoom and mute state are restored on the next launch. `/fwd <name>`
+  (`/f workspace close`) is deletion: it asks for confirmation and removes the
+  saved state. Sleeping the active workspace with `/fws` switches the CLI to
+  another workspace if one exists, but the slept workspace stays.
+- **Deleting the active workspace.** `/fwd` automatically switches the CLI to
+  another workspace (preferring the last normal one). The last normal workspace
+  cannot disappear: if you delete it, an empty `main` is recreated in its place.
 - **Private workspaces.** Each private workspace has its own
   `QWebEngineProfile` with no name and no disk paths: cookies and cache live
   only in memory. Private workspaces keep no history, do not persist URL/zoom/
@@ -743,10 +756,12 @@ How it works:
   completion. The prompt marks them `fryvo[private:name]>`. Closing a private
   workspace window (window close button or `/fwd`) immediately deletes the
   window, page, and profile — cookies/cache are wiped; the name remains in the
-  current CLI and reopening starts a clean profile. After the daemon stops
-  (`/fx`), private workspaces disappear completely. A closed private profile
-  leaves no traces on disk; a downloaded file is saved to the downloads folder
-  but not added to `/fdl`.
+  current CLI and reopening starts a clean profile. `/fws <name>`
+  (`/f workspace sleep`) on a private workspace only hides the window and keeps
+  the session in memory until the daemon stops. After the daemon stops (`/fx`),
+  private workspaces disappear completely. A closed private profile leaves no
+  traces on disk; a downloaded file is saved to the downloads folder but not
+  added to `/fdl`.
 - **Shared profile.** Normal workspaces share cookies, logins and cache in
   `~/.local/state/fryvo/profiles/default/`, but have separate pages, browser
   history and saved window state. The shared profile is never private.
@@ -767,7 +782,8 @@ Up to 500 entries per workspace are kept; oldest are dropped when full. Only
 successful `http/https` loads are recorded, including in-page link navigation
 (SPA navigations are covered too), but not Back/Forward or failed loads.
 Consecutive identical URLs are not duplicated. History file:
-`~/.local/share/fryvo/profiles/default/history.json`.
+`~/.local/share/fryvo/profiles/default/history.json`. `/fyd` and `/fyc` ask for
+`y/N` confirmation before deleting; the default is cancel.
 
 ### Bookmarks
 
@@ -797,6 +813,8 @@ CLI (the daemon and QtWebEngine know nothing about bookmarks).
   500 limit.
 - A file exported on one machine can be moved to another and imported with
   `/fki marks.json` — this is the supported way to transfer bookmarks.
+- `/fkd` and `/fkc` ask for `y/N` confirmation before deleting; the default is
+  cancel.
 
 ### Password vault
 
@@ -811,7 +829,7 @@ used, and browser RAM usage does not grow.
 | `/f vault list` | list sites and logins (never passwords) |
 | `/f vault get <site>` | show the password for a site |
 | `/f vault copy <site>` | copy the password to the clipboard (wl-copy/xclip/xsel) |
-| `/f vault del <site>` | delete an entry |
+| `/f vault del <site>` | delete an entry (asks for confirmation) |
 | `/f vault gen [length]` | generate a strong password (default 20 chars) |
 | `/f vault passwd` | change the master password and re-encrypt the vault |
 | `/f vault lock` | lock the vault in this CLI process |
@@ -831,6 +849,7 @@ to CLI history (`history_input`/`history`), and never appear in command
 arguments. The vault auto-locks after 300 seconds of inactivity
 (`"vault_timeout"` in `config.json`, `0` disables it). A forgotten master
 password cannot be recovered — that is the cost of not storing the key.
+`/f vault del` requires `y/N` confirmation.
 
 **What the vault does not do.** It protects the vault file and backups from
 theft/reading by another user, but not from malware/keyloggers running as
@@ -871,7 +890,7 @@ appended to the name. Private downloads are saved to disk but not recorded in
 | `/fel` (`/f engine list`) | list engines; the active one is marked `●` |
 | `/fes <name>` (`/f engine set`) | choose the default engine |
 | `/fea <name> <template>` (`/f engine add`) | add or override an engine; template must contain `{q}` |
-| `/fed <name>` (`/f engine del`) | remove an engine (built-ins can be removed too) |
+| `/fed <name>` (`/f engine del`) | remove an engine (built-ins can be removed too; asks for confirmation) |
 
 Built-in engines:
 
@@ -886,6 +905,7 @@ Built-in engines:
   reserved.
 - The query is URL-encoded and substituted for `{q}`.
 - The active engine cannot be removed — switch to another one first.
+- Removing an engine asks for `y/N` confirmation.
 - Custom engines, overrides of built-ins, removed built-ins and the selected
   engine are saved in `config.json` (key `engines`). If the config is empty/
   corrupted or all engines were removed, the built-in presets are restored so
@@ -952,6 +972,33 @@ Keeping GitHub, YouTube and Telegram Web all live in Chromium will not fit in
 
 Check real usage with `/f ram status`: it sums PSS of the daemon and every
 `QtWebEngineProcess`, so numbers are more honest than summing RSS.
+
+### Why QtWebEngine/Chromium and not another engine
+
+FRYVO is not a wrapper around an external browser: the daemon uses the
+`QtWebEngine` API (`QWebEnginePage`, `QWebEngineProfile`, `QWebEngineView`,
+request interceptor, settings, downloads and `LifecycleState`) in
+`browser_manager.py`. Replacing the engine means rewriting that whole layer and
+losing ready-made profiles, ad blocking and the IPC model. A qualitative
+comparison for Linux and 1 GB RAM (exact RSS depends heavily on the page):
+
+| Engine | Memory and architecture | Compatibility | Verdict for FRYVO |
+| --- | --- | --- | --- |
+| **QtWebEngine (Blink/V8)** | Multi-process, but with `--renderer-process-limit=1`, `--process-per-site` and low-RAM flags; a heavy active page still costs 300–450 MB PSS | Maximum: GitHub, YouTube, Telegram Web, modern JS/CSS | Already used; the best compromise for real sites |
+| **WebKitGTK (WebKit2)** | Separate UI/Web/Network processes; may be lighter than Chromium on simple pages, but no guaranteed win on heavy SPAs | Good for simple sites; YouTube/Telegram and newer JS need testing; codecs depend on GStreamer | Would require rewriting the daemon with GTK/PyGObject; no clear 1 GB win |
+| **Gecko (Firefox)** | Full browser with multiple processes; cannot be embedded into a PyQt window normally (GeckoView is Android, XUL embed removed) | Maximum | Only as an external browser via `xdg-open`; workspace/history integration is lost |
+| **Electron / CEF** | Chromium plus an extra Node/CEF layer, usually heavier than QtWebEngine | Maximum | Worse for weak hardware, no reason to switch |
+| **Old QtWebKit** | Lighter, but abandoned | No modern JS/media, security holes | Must not be used |
+| **Servo / Ladybird** | Experimental engines with low usage on simple pages | Incomplete web compatibility, no stable Linux embedding API for Python | Not ready as the main browser |
+| **NetSurf / Dillo / Lynx / w3m** | Tens of megabytes or less | No modern JS; GitHub/YouTube/Telegram Web do not work | Only as a separate fallback for reading documentation |
+
+Bottom line: on 1 GB RAM it is wiser not to change the engine, but to **avoid
+keeping several heavy Chromium pages alive at once**. That is what low-RAM mode
+(full unloading of sleeping workspaces + watchdog), `/f play` via `mpv` and
+`yt-dlp`, and native Telegram are for. WebKitGTK or Gecko make sense only as
+separate external browsers when a particular site fails in QtWebEngine;
+embedding them into FRYVO would be a separate large project with no guaranteed
+memory savings.
 
 ### System commands
 
