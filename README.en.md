@@ -64,6 +64,19 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   import (`/fkx`, `/fki`) for moving bookmarks to another machine. They are
   stored and read only by the CLI; the daemon and QtWebEngine know nothing
   about them, so browser RAM usage is unaffected.
+- **Password vault** — local encrypted safe for passwords: `scrypt` derives
+  the key from the master password and `AES-256-GCM` encrypts the whole file
+  (even site names and logins). The master password and entry passwords are
+  typed hidden and never enter CLI history; the master password is not stored
+  anywhere. The vault lives in the CLI process only (the daemon/IPC know
+  nothing about it and spend no RAM on it) and supports idle auto-lock, a
+  password generator, encrypted export/import and clipboard copy.
+- **Privacy and anti-tracking** — third-party cookies are blocked, requests
+  carry `DNT: 1` and `Sec-GPC: 1`, cross-origin `Referer` is reduced to the
+  origin (and removed in private windows), hyperlink-auditing pings are
+  blocked, Privacy Sandbox and Chromium telemetry features are disabled, and
+  WebRTC does not expose local IPs. None of this adds processes or noticeable
+  RAM use.
 - **Downloads** — `/fdl` lists every downloaded file: state marker (✓ done,
   ⚠ interrupted, ✗ cancelled), time, size on disk and source URL; `/fdl all`
   shows the full list. The daemon maintains `downloads.json`, so the list is
@@ -126,6 +139,7 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   - `PyQt6>=6.6`
   - `PyQt6-WebEngine>=6.6`
   - `prompt_toolkit>=3.0`
+  - `cryptography>=42` (vault encryption: AES-256-GCM)
 
 FRYVO targets Linux and works on distributions and architectures for which
 `PyQt6-WebEngine` wheels exist (x86_64, aarch64, etc.). No compilation is
@@ -321,7 +335,7 @@ What `run.sh` does on first launch:
 1. Creates a virtual environment `venv/` inside the project directory (if it
    does not exist): `python3 -m venv venv`.
 2. Activates `venv/`.
-3. Checks whether `PyQt6.QtWebEngineWidgets` and `prompt_toolkit` can be
+3. Checks whether `PyQt6.QtWebEngineWidgets`, `prompt_toolkit` and `cryptography` can be
    imported. If not, installs `requirements.txt` via
    `pip install -r requirements.txt`.
 4. Runs `python3 -m fryvo.cli` with `PYTHONPATH` pointing at the project
@@ -457,8 +471,8 @@ the next `./run.sh` starts the updated version.
    rm -rf ~/.config/fryvo ~/.local/share/fryvo ~/.local/state/fryvo
    ```
 
-   **Warning:** this irreversibly deletes history, bookmarks, settings and
-   profiles. Downloaded files in the downloads folder (`~/Downloads` or a
+   **Warning:** this irreversibly deletes history, bookmarks, settings, the
+   password vault and profiles. Downloaded files in the downloads folder (`~/Downloads` or a
    localized XDG folder) are not removed — delete them separately if needed.
 
 ## Quick start
@@ -484,6 +498,12 @@ the next `./run.sh` starts the updated version.
 | `/fka example.com Example` | add a bookmark (`/F BOOKMARK ADD`) |
 | `/fkl`, `/fkg 1`, `/fkd 1`, `/fkc` | bookmarks: list, open #1, delete #1, clear |
 | `/fkx marks.json`, `/fki marks.json` | bookmarks: export to file, import from file (merge) |
+| `/f vault init` | create the encrypted password vault |
+| `/f vault add site login` | add a password (typed hidden) |
+| `/f vault list`, `/f vault get site`, `/f vault copy site` | list, show password, copy to clipboard |
+| `/f vault lock`, `/f vault passwd` | lock the vault, change master password |
+| `/f vault gen 24` | generate a strong password |
+| `/f vault export backup.json`, `/f vault import backup.json` | encrypted backup and merge |
 | `/fdl`, `/fdl all` | downloaded files: latest 20, full history |
 | `/fes ddg` | choose engine (`/F ENGINE SET`) |
 | `/fea name https://…?q={q}` | add a custom engine |
@@ -767,6 +787,46 @@ CLI (the daemon and QtWebEngine know nothing about bookmarks).
 - A file exported on one machine can be moved to another and imported with
   `/fki marks.json` — this is the supported way to transfer bookmarks.
 
+### Password vault
+
+Encrypted local vault at `~/.local/share/fryvo/vault/vault.json`. It runs
+only inside the CLI process: the daemon knows nothing about it, IPC is not
+used, and browser RAM usage does not grow.
+
+| Command | Description |
+| --- | --- |
+| `/f vault init` | create the vault; master password is asked hidden twice |
+| `/f vault add <site> [login]` | add/update an entry; password is asked hidden |
+| `/f vault list` | list sites and logins (never passwords) |
+| `/f vault get <site>` | show the password for a site |
+| `/f vault copy <site>` | copy the password to the clipboard (wl-copy/xclip/xsel) |
+| `/f vault del <site>` | delete an entry |
+| `/f vault gen [length]` | generate a strong password (default 20 chars) |
+| `/f vault passwd` | change the master password and re-encrypt the vault |
+| `/f vault lock` | lock the vault in this CLI process |
+| `/f vault export [file]` | save an encrypted backup (default `~/fryvo-vault-backup.json`) |
+| `/f vault import <file>` | merge entries from another encrypted vault |
+
+Short subcommands: `i a l g c d n p k x m`, e.g. `/f vault a site login`.
+
+**How protection works.** The master password is never stored: `scrypt`
+(`n=32768, r=8, p=1`, random salt) derives the key and `AES-256-GCM`
+encrypts the whole payload (sites, logins, passwords) with a fresh random
+nonce on every save. The file reveals no plaintext site names or logins;
+GCM's tag detects a wrong password without a separate hash. The file is
+created with `0600`, the directory with `0700`, and writes are atomic.
+Master and entry passwords are read via `getpass` (no echo), are not written
+to CLI history (`history_input`/`history`), and never appear in command
+arguments. The vault auto-locks after 300 seconds of inactivity
+(`"vault_timeout"` in `config.json`, `0` disables it). A forgotten master
+password cannot be recovered — that is the cost of not storing the key.
+
+**What the vault does not do.** It protects the vault file and backups from
+theft/reading by another user, but not from malware/keyloggers running as
+your user, root, memory dumps while unlocked, or a weak master password.
+Logins/cookies stored by websites in the Qt profile are separate from the
+vault.
+
 ### Downloads
 
 The daemon maintains the list in
@@ -791,8 +851,7 @@ Files are saved to the system downloads folder (`QStandardPaths.DownloadLocation
 usually `~/Downloads`, but with localized XDG paths it may be e.g.
 `~/Загрузки`). Existing files are never overwritten: ` (1)`, ` (2)`, etc. is
 appended to the name. Private downloads are saved to disk but not recorded in
-`downloads.json` and do not expose the URL in the log (the log may contain the
-file name only). Entries beyond the last 500 are dropped.
+`downloads.json` and do not expose the URL or file name in the log. Entries beyond the last 500 are dropped.
 
 ### Web search engines
 
@@ -884,6 +943,7 @@ excludes temporary files, locks and exported bookmarks.
 | Browsing history | `~/.local/share/fryvo/profiles/default/history.json` |
 | Bookmarks | `~/.local/share/fryvo/profiles/default/bookmarks.json` |
 | Downloads list | `~/.local/share/fryvo/profiles/default/downloads.json` |
+| Encrypted password vault | `~/.local/share/fryvo/vault/vault.json` (+ `vault.lock`) |
 | Workspace state (URL, title, zoom, mute) | `~/.local/state/fryvo/workspaces.json` |
 | Cookies, cache, Qt profile | `~/.local/state/fryvo/profiles/default/` |
 | CLI↔daemon Unix socket | `~/.local/state/fryvo/fryvo.sock` |
@@ -899,25 +959,51 @@ corresponding paths are inside them (`$XDG_CONFIG_HOME/fryvo`,
 ### Permissions
 
 On Linux settings, profile, history, bookmarks, downloads list, workspace
-state and input history files are created with `0600` (owner only), and data
-directories with `0700`. The daemon socket and `daemon.log` are also
-owner-only. Permissions are set on creation/write; if you changed them manually
-or moved directories from another machine, check them yourself:
+state, the vault and input history files are created with `0600` (owner
+only), and data directories with `0700`. Permissions are also forced on
+existing files/directories (including `.tmp` files and `daemon.log` after
+rotation). The daemon socket and `daemon.log` are owner-only; IPC errors are
+logged without the request body so private data does not leak into the log.
+If you changed permissions manually or moved directories from another
+machine, check them yourself:
 
 ```bash
 ls -ld ~/.config/fryvo ~/.local/share/fryvo ~/.local/state/fryvo
 ls -l ~/.config/fryvo ~/.local/share/fryvo/profiles/default ~/.local/state/fryvo
 ```
 
+### Anti-tracking and privacy
+
+- **Third-party cookies** are blocked via `cookieStore` in both shared and
+  private profiles; first-party cookies keep working.
+- **Headers**: every request gets `DNT: 1` and `Sec-GPC: 1`; cross-origin
+  `Referer` is reduced to the origin (no path/query), and removed entirely in
+  private windows.
+- **Ping / hyperlink auditing** is blocked; `WebGL`, `DnsPrefetch` and
+  `HyperlinkAuditing` are disabled; WebRTC is restricted to public interfaces
+  (`WebRTCPublicInterfacesOnly`, `default_public_interface_only`) so local IPs
+  are not exposed.
+- **Chromium**: Privacy Sandbox features (`Topics`, `Fledge`,
+  `BrowsingTopics`, `AttributionReporting`, etc.), background networking,
+  sync, component updates, domain reliability, client-side phishing detection
+  and the crash reporter are disabled (`--no-pings`, `--disable-breakpad`,
+  etc.). This adds no processes and barely affects RAM.
+- **`/fp logout`** additionally clears `localStorage`/`sessionStorage` of open
+  pages and removes the shared profile's `Local Storage`, `IndexedDB`,
+  `Service Worker`, `databases` and `WebStorage` directories.
+
 ### Private workspaces
 
 Private workspaces do not write history, do not save page state, zoom or mute
 to disk, and are not written to `config.json`. Their cookies and cache live
-only in the in-memory Qt profile and disappear when the window closes or the
-daemon stops. Files downloaded there stay in the downloads folder (an explicit
-user action) but are not added to `/fdl`. Private page URLs are not written to
-history or regular `daemon.log` messages; permission denials for private pages
-are logged without the origin.
+only in memory (explicit `NoPersistentCookies`, `MemoryHttpCache`, and
+`StoreInMemory` permissions); on window close cookies, cache and visited links
+are wiped explicitly and the profile is released. Files downloaded there stay
+in the downloads folder (an explicit user action) but are not added to `/fdl`,
+and their names are not logged. Private page URLs are not written to history
+or regular `daemon.log` messages; permission denials and load errors for
+private pages are logged without URL or origin. Cross-origin `Referer` is also
+removed in private windows.
 
 Important: a private workspace is isolated from the shared profile, but it is
 **not** an anonymizer/VPN. Sites still see your IP address, and your ISP/local
@@ -928,6 +1014,9 @@ network still sees connections. FRYVO's private mode hides local traces
 
 - **Bookmarks:** `/fkx marks.json` on the old device, transfer the file,
   `/fki marks.json` on the new one.
+- **Password vault:** `/f vault export backup.json` on the old device,
+  transfer the file, `/f vault import backup.json` on the new one (the file is
+  encrypted with the master password, which is asked hidden on import).
 - **History, settings, workspaces:** copy the needed files from the table
   above while FRYVO is stopped (`/f exit`) to avoid an inconsistent copy.
 - **Cookies/logins:** live in `~/.local/state/fryvo/profiles/default/`. Copy
@@ -993,8 +1082,9 @@ SessionWindow windows (one per workspace)
   `memory.py` — RAM snapshot from `/proc` for the indicator;
   `render.py` — Chromium flags and software/hardware rendering selection.
 - `fryvo/core/search_engines.py`, `history_manager.py`, `bookmarks.py`,
-  `downloads.py`, `profile.py`, `config.py`, `paths.py`, `colors.py` — search,
-  history, bookmarks, downloads, profile, settings, paths, styling.
+  `downloads.py`, `profile.py`, `vault.py`, `privacy.py`, `config.py`,
+  `paths.py`, `colors.py` — search, history, bookmarks, downloads, profile,
+  encrypted vault, privacy, settings, paths, styling.
 
 CLI and daemon are separate processes. On startup the CLI checks the socket:
 if a live daemon does not answer `ping`, the stale socket is removed and a new
@@ -1089,7 +1179,7 @@ Common causes:
 1. **Missing Python/Qt system libraries.** Check imports:
 
    ```bash
-   ./venv/bin/python -c "import PyQt6.QtWebEngineWidgets, prompt_toolkit; print('ok')"
+   ./venv/bin/python -c "import PyQt6.QtWebEngineWidgets, prompt_toolkit, cryptography; print('ok')"
    ```
 
    If you get `ModuleNotFoundError`, reinstall dependencies:
@@ -1244,7 +1334,7 @@ Project layout:
 
 ```
 run.sh                  launcher: venv, dependencies, fryvo.cli
-requirements.txt        runtime dependencies (PyQt6, PyQt6-WebEngine, prompt_toolkit)
+requirements.txt        runtime dependencies (PyQt6, PyQt6-WebEngine, prompt_toolkit, cryptography)
 pyproject.toml          package metadata, `fryvo` console script, pytest config
 fryvo/
   cli.py                CLI, daemon startup, input
@@ -1260,6 +1350,8 @@ fryvo/
     bookmarks.py        bookmarks
     downloads.py        downloads list
     profile.py          user profile
+    vault.py            encrypted password vault (AES-256-GCM + scrypt)
+    privacy.py          lightweight privacy (cookies, DNT/GPC, Referer)
     search_engines.py   search engines
     adblock.py          ad blocker
     memory.py           memory from /proc
