@@ -375,6 +375,36 @@ def _release_private_profile(profile):
 
 # ---------- скачивания ----------
 
+# Активные QWebEngineDownloadRequest: нужны для /fdl cancel. Запись
+# удаляется при завершении/отмене/обрыве загрузки.
+_active_downloads = {}
+
+
+def _download_key(download):
+    return id(download)
+
+
+def _forget_download(download):
+    _active_downloads.pop(_download_key(download), None)
+
+
+def _cancel_active_download(path=None, url=None):
+    """Отменить активную загрузку по пути или URL; True если отменили."""
+    for key, entry in list(_active_downloads.items()):
+        if path is not None and entry.get("path") != path:
+            continue
+        if url is not None and entry.get("url") != url:
+            continue
+        download = entry.get("download")
+        try:
+            download.cancel()
+        except Exception:
+            log.exception("Failed to cancel download")
+        _active_downloads.pop(key, None)
+        return True
+    return False
+
+
 def _downloads_dir():
     """Папка для скачанных файлов: XDG Downloads или ~/Downloads."""
     location = QStandardPaths.writableLocation(
@@ -416,6 +446,12 @@ def _update_download_state(path, state):
 
 def _on_download_state_changed(download, target, state, record=True):
     states = QWebEngineDownloadRequest.DownloadState
+    if state in (
+        states.DownloadCompleted,
+        states.DownloadCancelled,
+        states.DownloadInterrupted,
+    ):
+        _forget_download(download)
     if state == states.DownloadCompleted:
         if record:
             _update_download_state(target, "completed")
@@ -457,6 +493,12 @@ def _on_download_requested(download, record=True):
                 d, t, state, r
             )
         )
+        _active_downloads[_download_key(download)] = {
+            "download": download,
+            "path": target,
+            "url": download.url().toString(),
+            "private": not record,
+        }
         download.accept()
         if record:
             log.info(
@@ -1917,6 +1959,19 @@ def handle_ipc_main_thread(request):
             header = ProfileStore().accept_language() or ""
         _apply_language(header)
         return {"status": "ok"}
+    elif action == "cancel_download":
+        path = request.get("path")
+        url = request.get("url")
+        if path is not None and not isinstance(path, str):
+            return {"status": "error", "msg": "path must be a string"}
+        if url is not None and not isinstance(url, str):
+            return {"status": "error", "msg": "url must be a string"}
+        if not path and not url:
+            return {"status": "error", "msg": "path or url is required"}
+        canceled = _cancel_active_download(
+            path=path or None, url=url or None
+        )
+        return {"status": "ok", "canceled": bool(canceled)}
     elif action == "clear_cache":
         profiles = _all_profiles()
         cleared = 0

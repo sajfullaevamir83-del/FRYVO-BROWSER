@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 1.3.0** · [Русская версия](README.md)
+**Version 1.4.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -89,7 +89,9 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   ⚠ interrupted, ✗ cancelled), time, size on disk and source URL; `/fdl all`
   shows the full list. The daemon maintains `downloads.json`, so the list is
   visible from any workspace. Files are saved to the system downloads folder
-  and existing files are never overwritten.
+  and existing files are never overwritten. Active downloads can be cancelled
+  (`/fdl cancel`), files or their folder opened (`/fdl open`) and source URLs
+  retried (`/fdl retry`).
 - **Site permissions** — camera, microphone, geolocation, notifications and
   other site requests are denied by default; `/f perm allow|deny <origin>
   <feature>` allows or denies a specific origin. Normal permissions persist in
@@ -919,9 +921,15 @@ visible from any workspace and any terminal.
 | --- | --- |
 | `/fdl` (`/f download list`) | latest 20 downloads, newest first |
 | `/fdl all` | full history (up to 500 entries) |
+| `/fdl cancel [number]` (`/fdl c`) | cancel an active download; without a number — the newest active one |
+| `/fdl open [number] [folder]` (`/fdl o`) | open the file or its folder with the system opener |
+| `/fdl retry [number]` (`/fdl r`) | navigate to the source URL again |
 
-Line format: state marker, time, path (home directory shortened to `~`), file
-size on disk (if the file exists), and source URL.
+Numbers match `/fdl` (1 = newest). `cancel` talks to the daemon holding the
+active `QWebEngineDownloadRequest`; `open` uses `xdg-open`/`gio` without a
+shell; `retry` opens the URL again without recording history. Line format:
+state marker, time, path (home directory shortened to `~`), file size on disk
+(if the file exists), and source URL.
 
 - `✓` — completed; if the file was removed manually, `(file missing)` is shown.
 - `…` — downloading in progress.

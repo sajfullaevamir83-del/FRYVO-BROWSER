@@ -630,7 +630,7 @@ def test_download_list_via_parser(parser, monkeypatch):
     # без подкоманды - подсказка
     term.lines.clear()
     p.parse("/f download")
-    assert "Usage: /F DOWNLOAD [LIST] [all]" in term.output()
+    assert "Usage: /F DOWNLOAD LIST [all]" in term.output()
 
     # подкоманда all передаётся в список
     term.lines.clear()

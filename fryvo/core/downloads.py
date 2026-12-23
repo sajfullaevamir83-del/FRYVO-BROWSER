@@ -27,6 +27,8 @@ import contextlib
 import json
 import math
 import os
+import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -172,6 +174,55 @@ class DownloadManager:
         """Список записей с диска (для списка и тестов)."""
         with self._locked():
             return self._load()
+
+    def ordered_entries(self):
+        """Все записи, свежие сверху (нумерация как в /fdl)."""
+        with self._locked():
+            return list(reversed(self._load()))
+
+    def entry_at(self, number):
+        """Запись по номеру из /fdl (1 = самая свежая) или None."""
+        try:
+            index = int(number)
+        except (TypeError, ValueError):
+            return None
+        if index < 1:
+            return None
+        entries = self.ordered_entries()
+        if index > len(entries):
+            return None
+        return entries[index - 1]
+
+    def latest_active(self):
+        """Самое свежее скачивание в состоянии downloading (или None)."""
+        for entry in self.ordered_entries():
+            if entry.get("state") == "downloading":
+                return entry
+        return None
+
+    @staticmethod
+    def open_file(path, folder=False):
+        """Открыть файл или его папку системным обработчиком (без shell)."""
+        target = str(path)
+        if not target:
+            raise OSError("empty path")
+        if folder:
+            target = os.path.dirname(os.path.abspath(target)) or "."
+        if not os.path.exists(target):
+            raise FileNotFoundError(target)
+        opener = shutil.which("xdg-open") or shutil.which("gio")
+        if not opener:
+            raise OSError("xdg-open is not installed")
+        command = [opener, target] if os.path.basename(opener) == "xdg-open" else [
+            opener, "open", target
+        ]
+        subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return target
 
     # ---------- операции ----------
     def record(self, url, path):

@@ -116,6 +116,9 @@ class CommandParser:
 
     DOWNLOAD_ALIASES = {
         "L": "LIST",
+        "C": "CANCEL",
+        "O": "OPEN",
+        "R": "RETRY",
     }
 
     VAULT_ALIASES = {
@@ -203,6 +206,10 @@ class CommandParser:
             bookmarks = self.bookmarks.entries()
         except Exception:
             bookmarks = []
+        try:
+            downloads = self.downloads.ordered_entries()
+        except Exception:
+            downloads = []
         return {
             "workspaces": workspaces,
             "private": private,
@@ -210,6 +217,7 @@ class CommandParser:
             "aliases": dict(self.engines.aliases),
             "history": history,
             "bookmarks": bookmarks,
+            "downloads": downloads,
         }
 
     def parse(self, raw_input):
@@ -288,6 +296,15 @@ class CommandParser:
                 sub_cmd = alias_table.get(sub_cmd, sub_cmd)
                 sub_args = sub_parts[1] if len(sub_parts) > 1 else ""
                 cmd_full = f"{cmd_base}_{sub_cmd}"
+
+        # /fdl cancel|open|retry ... разбирается как подкоманда группы
+        # download (при этом /fdl all остаётся аргументом list).
+        if cmd_full == "DOWNLOAD_LIST" and sub_args.strip():
+            word, _, tail = sub_args.strip().partition(" ")
+            mapped = self.DOWNLOAD_ALIASES.get(word.upper(), word.upper())
+            if mapped in ("CANCEL", "OPEN", "RETRY"):
+                cmd_full = f"DOWNLOAD_{mapped}"
+                sub_args = tail.strip()
 
         # Роутинг команд
         if cmd_full == "GO" or cmd_full == "OPEN":
@@ -373,9 +390,18 @@ class CommandParser:
         elif cmd_full == "BOOKMARK_IMPORT":
             self.cmd_bookmark_import(sub_args)
         elif cmd_full == "DOWNLOAD":
-            self.term.print("Usage: /F DOWNLOAD [LIST] [all]  (short: /fdl)")
+            self.term.print(
+                "Usage: /F DOWNLOAD LIST [all] | CANCEL [number] | "
+                "OPEN [number] [folder] | RETRY [number]  (short: /fdl)"
+            )
         elif cmd_full == "DOWNLOAD_LIST":
             self.downloads.list(self.term, sub_args)
+        elif cmd_full == "DOWNLOAD_CANCEL":
+            self.cmd_download_cancel(sub_args)
+        elif cmd_full == "DOWNLOAD_OPEN":
+            self.cmd_download_open(sub_args)
+        elif cmd_full == "DOWNLOAD_RETRY":
+            self.cmd_download_retry(sub_args)
         elif cmd_full == "VAULT":
             self.cmd_vault_usage()
         elif cmd_full == "VAULT_INIT":
@@ -991,6 +1017,81 @@ class CommandParser:
         )
         return None
 
+    def cmd_download_cancel(self, args):
+        usage = "Usage: /F DOWNLOAD CANCEL [number]"
+        parts = (args or "").split()
+        if len(parts) > 1:
+            return self.term.print(usage)
+        if not parts:
+            entry = self.downloads.latest_active()
+            if entry is None:
+                return self.term.print("No active downloads.")
+        else:
+            if not parts[0].isdigit():
+                return self.term.print(usage)
+            entry = self.downloads.entry_at(parts[0])
+            if entry is None:
+                return self.term.print(f"No download #{parts[0]}.")
+        res = send_ipc({
+            "action": "cancel_download",
+            "path": entry.get("file", ""),
+            "url": entry.get("url", ""),
+        })
+        if res.get("status") != "ok":
+            return self.term.print(f"Browser Error: {res.get('msg')}")
+        if not res.get("canceled"):
+            return self.term.print(
+                f"Download #{parts[0] if parts else 1} is not active."
+            )
+        self.term.print(f"Cancelled download: {entry.get('file', '')}")
+
+    def cmd_download_open(self, args):
+        usage = "Usage: /F DOWNLOAD OPEN [number] [folder]"
+        parts = (args or "").split()
+        folder = False
+        if parts and parts[-1].lower() == "folder":
+            folder = True
+            parts = parts[:-1]
+        if len(parts) > 1 or (parts and not parts[0].isdigit()):
+            return self.term.print(usage)
+        if not parts:
+            entry = self.downloads.entry_at(1)
+            if entry is None:
+                return self.term.print("No downloads.")
+        else:
+            entry = self.downloads.entry_at(parts[0])
+            if entry is None:
+                return self.term.print(f"No download #{parts[0]}.")
+        path = entry.get("file", "")
+        if not path:
+            return self.term.print("Download has no file path.")
+        try:
+            target = self.downloads.open_file(path, folder=folder)
+        except FileNotFoundError:
+            return self.term.print(f"File not found: {path}")
+        except OSError as exc:
+            return self.term.print(f"Error: {exc}")
+        self.term.print(f"Opened: {target}")
+
+    def cmd_download_retry(self, args):
+        usage = "Usage: /F DOWNLOAD RETRY [number]"
+        parts = (args or "").split()
+        if len(parts) > 1 or (parts and not parts[0].isdigit()):
+            return self.term.print(usage)
+        if not parts:
+            entry = self.downloads.entry_at(1)
+            if entry is None:
+                return self.term.print("No downloads.")
+        else:
+            entry = self.downloads.entry_at(parts[0])
+            if entry is None:
+                return self.term.print(f"No download #{parts[0]}.")
+        url = entry.get("url", "")
+        if not url.lower().startswith(("http://", "https://")):
+            return self.term.print("Download has no http(s) URL to retry.")
+        self.term.print(f"Retrying download from {url}...")
+        self.cmd_go(url, record=False)
+
     def cmd_logout(self):
         res = send_ipc({"action": "clear_logins"})
         if res.get("status") == "ok":
@@ -1597,11 +1698,18 @@ DOWNLOADS
   /f download[d] list[l] [all]  show recent downloads with their state,
                                 size on disk and source URL (short: /fdl,
                                 /fdl all shows everything)
+  /f download[d] cancel[c] [number]  cancel an active download (default:
+                                the newest active one)
+  /f download[d] open[o] [number] [folder]  open the file or its folder
+  /f download[d] retry[r] [number]  navigate to the source URL again
+  Shortcuts: l c o r, e.g. /fdl c 2, /fdl o 1 folder.
   How it works: the daemon records every download into downloads.json
   with its URL and final state (done, cancelled, interrupted); the list
   shows the file size while the file is on disk and marks missing files.
-  The last 500 entries are kept. Downloads made in private workspaces are
-  saved to disk but not added to this list.
+  The last 500 entries are kept. Numbers match the /fdl list (1 = newest).
+  cancel talks to the daemon's active QWebEngineDownloadRequest; open uses
+  the system opener (xdg-open/gio) without a shell. Downloads made in
+  private workspaces are saved to disk but not added to this list.
 
 WORKSPACES
   A named browser window with its own page and history.

@@ -129,8 +129,13 @@ def test_download_commands_completion():
 
     subs = complete("/fd", 3, CTX)
     # полное слово download тоже подхватывается по префиксу
-    assert texts(subs) == ["/fd", "/fdl", "/fdownload"]
+    assert texts(subs) == [
+        "/fd", "/fdl", "/fdc", "/fdo", "/fdr", "/fdownload"
+    ]
     assert meta_of(subs, "/fdl") == "download list"
+    assert meta_of(subs, "/fdc") == "download cancel"
+    assert meta_of(subs, "/fdo") == "download open"
+    assert meta_of(subs, "/fdr") == "download retry"
 
     # аргумент list - опциональный all
     assert texts(complete("/fdl ", 5, CTX)) == ["all"]

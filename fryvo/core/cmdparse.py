@@ -85,6 +85,9 @@ GROUPS = {
     }),
     "d": ("download", {
         "l": ("list", "opt"),
+        "c": ("cancel", "opt"),
+        "o": ("open", "opt"),
+        "r": ("retry", "opt"),
     }),
 }
 

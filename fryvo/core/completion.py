@@ -302,6 +302,15 @@ def _complete_argument(name, sub, token, ctx):
     if name == "download" and sub == "list":
         return _filter_candidates([("all", "show every entry")], token)
 
+    if name == "download" and sub in ("cancel", "open", "retry"):
+        entries = _ctx_get(ctx, "downloads", []) or []
+        candidates = [
+            (str(index), entry.get("file", ""))
+            for index, entry in enumerate(entries, 1)
+            if isinstance(entry, dict)
+        ]
+        return _filter_candidates(candidates, token)
+
     if name == "reload" and sub is None:
         return _filter_candidates([("hard", "bypass cache")], token)
 
