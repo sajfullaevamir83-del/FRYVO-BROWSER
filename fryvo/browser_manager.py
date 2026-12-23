@@ -273,6 +273,96 @@ def _install_adblock(profile, private=False):
     _install_cookie_privacy(profile)
 
 
+def _all_profiles():
+    """Общий профиль и профили открытых приватных окон (без дублей)."""
+    profiles = []
+    seen = set()
+    try:
+        shared = get_shared_profile()
+    except Exception:
+        shared = None
+    for profile in [shared] + [
+        getattr(win, "profile", None) for win in list(windows.values())
+    ]:
+        if profile is None:
+            continue
+        marker = id(profile)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        profiles.append(profile)
+    return profiles
+
+
+def _clear_cookie_script(origin):
+    """JS: удалить доступные из document.cookie куки текущего origin."""
+    return (
+        "(function(origin) {\n"
+        "  try {\n"
+        "    if (location.origin !== origin) return false;\n"
+        "    var cookies = document.cookie ? document.cookie.split(';') : [];\n"
+        "    for (var i = 0; i < cookies.length; i++) {\n"
+        "      var name = cookies[i].split('=')[0].trim();\n"
+        "      if (!name) continue;\n"
+        "      document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';\n"
+        "    }\n"
+        "    return true;\n"
+        "  } catch (e) { return false; }\n"
+        "})(" + json.dumps(origin) + ")"
+    )
+
+
+def _clear_site_script(origin):
+    """JS: очистить cookies, localStorage, sessionStorage, Cache и IndexedDB."""
+    return (
+        "(function() {\n"
+        "  var origin = " + json.dumps(origin) + ";\n"
+        "  var result = {ok: false, cookies: false, storage: false};\n"
+        "  try {\n"
+        "    if (location.origin !== origin) return result;\n"
+        "    var cookies = document.cookie ? document.cookie.split(';') : [];\n"
+        "    for (var i = 0; i < cookies.length; i++) {\n"
+        "      var name = cookies[i].split('=')[0].trim();\n"
+        "      if (!name) continue;\n"
+        "      document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';\n"
+        "    }\n"
+        "    result.cookies = true;\n"
+        "    localStorage.clear();\n"
+        "    sessionStorage.clear();\n"
+        "    if (window.caches && caches.keys) {\n"
+        "      caches.keys().then(function(keys) {\n"
+        "        keys.forEach(function(k) { caches.delete(k); });\n"
+        "      }).catch(function() {});\n"
+        "    }\n"
+        "    if (indexedDB && indexedDB.databases) {\n"
+        "      indexedDB.databases().then(function(dbs) {\n"
+        "        (dbs || []).forEach(function(db) {\n"
+        "          if (db && db.name) indexedDB.deleteDatabase(db.name);\n"
+        "        });\n"
+        "      }).catch(function() {});\n"
+        "    }\n"
+        "    result.storage = true;\n"
+        "    result.ok = true;\n"
+        "  } catch (e) {}\n"
+        "  return result;\n"
+        "})()"
+    )
+
+
+def _windows_for_origin(origin):
+    clean = normalize_origin(origin)
+    if clean is None:
+        return []
+    result = []
+    for win in list(windows.values()):
+        try:
+            if win.current_url() and normalize_origin(win.current_url()) == clean:
+                result.append(win)
+        except RuntimeError:
+            continue
+    return result
+
+
 def _release_private_profile(profile):
     _private_profiles.discard(profile)
     try:
@@ -1827,6 +1917,64 @@ def handle_ipc_main_thread(request):
             header = ProfileStore().accept_language() or ""
         _apply_language(header)
         return {"status": "ok"}
+    elif action == "clear_cache":
+        profiles = _all_profiles()
+        cleared = 0
+        for profile in profiles:
+            try:
+                profile.clearHttpCache()
+                cleared += 1
+            except (RuntimeError, AttributeError):
+                continue
+        return {"status": "ok", "profiles": cleared}
+    elif action == "clear_cookies":
+        origin = request.get("origin")
+        if origin is not None:
+            clean = normalize_origin(origin)
+            if clean is None:
+                return {"status": "error", "msg": "invalid origin"}
+            script = _clear_cookie_script(clean)
+            pages = 0
+            for win in _windows_for_origin(clean):
+                try:
+                    if getattr(win, "page", None) is not None:
+                        win.page.runJavaScript(script)
+                        pages += 1
+                except (RuntimeError, AttributeError):
+                    continue
+            return {
+                "status": "ok",
+                "origin": clean,
+                "pages": pages,
+                "http_only_note": True,
+            }
+        profiles = _all_profiles()
+        cleared = 0
+        for profile in profiles:
+            try:
+                store = profile.cookieStore()
+                if store is not None:
+                    store.deleteAllCookies()
+                    store.deleteSessionCookies()
+                    cleared += 1
+            except (RuntimeError, AttributeError):
+                continue
+        return {"status": "ok", "profiles": cleared}
+    elif action == "clear_site_data":
+        origin = request.get("origin")
+        clean = normalize_origin(origin)
+        if clean is None:
+            return {"status": "error", "msg": "invalid origin"}
+        script = _clear_site_script(clean)
+        pages = 0
+        for win in _windows_for_origin(clean):
+            try:
+                if getattr(win, "page", None) is not None:
+                    win.page.runJavaScript(script)
+                    pages += 1
+            except (RuntimeError, AttributeError):
+                continue
+        return {"status": "ok", "origin": clean, "pages": pages}
     elif action == "clear_logins":
         # Выход из всех аккаунтов: куки, кеш, visited links и локальные
         # хранилища сайтов (localStorage/IndexedDB/Service Worker).

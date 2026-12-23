@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 1.2.0** · [Русская версия](README.md)
+**Version 1.3.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -94,6 +94,10 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   other site requests are denied by default; `/f perm allow|deny <origin>
   <feature>` allows or denies a specific origin. Normal permissions persist in
   `permissions.json`, private ones live in memory only.
+- **Site data management** — `/f clear cache` clears the HTTP cache,
+  `/f clear cookies [origin]` clears cookies (all or one open origin),
+  `/f clear site <origin>` clears cookies and local storage of a site,
+  `/f clear all` clears everything, separately from signing out everywhere.
 - **Profile** — name and page language (`Accept-Language`), sign out of all
   accounts. Changing the language applies immediately without a restart: the
   shared profile and all private profiles are updated and open pages are
@@ -712,6 +716,23 @@ microphone stay off until explicitly allowed. Origins are normalized to
 permissions are stored in `~/.config/fryvo/permissions.json` (0600); private
 workspaces keep them in memory only and forget them on close. Example:
 `/f perm allow https://meet.example media-audio-video`.
+
+### Site data
+
+| Command | Description |
+| --- | --- |
+| `/f clear cache` | clear the HTTP cache of the shared and open private profiles |
+| `/f clear cookies` | delete all cookies (asks for confirmation) |
+| `/f clear cookies <origin>` | delete non-HttpOnly cookies of one origin in its open pages |
+| `/f clear site <origin>` | delete cookies and local storage of an origin (confirmation) |
+| `/f clear all` | clear cache, cookies and local storage of all sites (confirmation) |
+
+`clear cache` and `clear cookies` without an origin use QtWebEngine profile
+APIs. Per-origin clearing runs JavaScript in open pages of that origin and
+removes `document.cookie`, `localStorage`, `sessionStorage`, Cache Storage and
+IndexedDB; reload the page afterwards. HttpOnly cookies of one site are not
+reachable from JavaScript — use `/f clear cookies` (all sites) or
+`/f profile logout` for those.
 
 ### Ad blocker
 

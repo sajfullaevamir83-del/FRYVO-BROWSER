@@ -408,6 +408,8 @@ class CommandParser:
             self.cmd_adblock(sub_args)
         elif cmd_full in ("PERM", "PERMISSIONS"):
             self.cmd_perm(sub_args)
+        elif cmd_full == "CLEAR":
+            self.cmd_clear(sub_args)
         elif cmd_full in ("RAM", "MEMORY"):
             self.cmd_ram(sub_args)
         elif cmd_full == "LOWRAM":
@@ -906,6 +908,87 @@ class CommandParser:
                 "specify a site to choose another.)"
             )
         self.term.print(message)
+        return None
+
+    def cmd_clear(self, args):
+        parts = (args or "").split()
+        if not parts:
+            return self.term.print(
+                "Usage: /F CLEAR CACHE | COOKIES [origin] | SITE <origin> | ALL"
+            )
+        action = parts[0].upper()
+        if action == "CACHE" and len(parts) == 1:
+            res = send_ipc({"action": "clear_cache"})
+            if res.get("status") != "ok":
+                return self.term.print(f"Browser Error: {res.get('msg')}")
+            return self.term.print("HTTP cache cleared.")
+
+        if action == "COOKIES" and len(parts) <= 2:
+            origin = None
+            if len(parts) == 2:
+                origin = normalize_origin(parts[1])
+                if origin is None:
+                    return self.term.print("Error: invalid origin.")
+            if origin is None and not self._confirm(
+                "Warning: clear cookies of all sites?"
+            ):
+                return self.term.print("Cancelled.")
+            res = send_ipc({"action": "clear_cookies", "origin": origin})
+            if res.get("status") != "ok":
+                return self.term.print(f"Browser Error: {res.get('msg')}")
+            if origin is None:
+                return self.term.print("All cookies cleared.")
+            pages = res.get("pages", 0)
+            if pages == 0:
+                self.term.print(
+                    f"No open page for {origin}; open the site and run the command again."
+                )
+            else:
+                self.term.print(
+                    f"Cookies for {origin} cleared on {pages} open page(s). "
+                    "HttpOnly cookies are removed by /f profile logout or /f clear cookies."
+                )
+            return
+
+        if action == "SITE" and len(parts) == 2:
+            origin = normalize_origin(parts[1])
+            if origin is None:
+                return self.term.print("Error: invalid origin.")
+            if not self._confirm(
+                f"Warning: clear cookies and local storage for {origin}?"
+            ):
+                return self.term.print("Cancelled.")
+            res = send_ipc({"action": "clear_site_data", "origin": origin})
+            if res.get("status") != "ok":
+                return self.term.print(f"Browser Error: {res.get('msg')}")
+            pages = res.get("pages", 0)
+            if pages == 0:
+                return self.term.print(
+                    f"No open page for {origin}; open the site and run the command again."
+                )
+            return self.term.print(
+                f"Site data for {origin} cleared on {pages} open page(s). "
+                "Reload the page. HttpOnly cookies are removed by /f profile logout."
+            )
+
+        if action == "ALL" and len(parts) == 1:
+            if not self._confirm(
+                "Warning: clear cache, cookies and local storage of all sites?"
+            ):
+                return self.term.print("Cancelled.")
+            res = send_ipc({"action": "clear_logins"})
+            cache = send_ipc({"action": "clear_cache"})
+            if res.get("status") != "ok" or cache.get("status") != "ok":
+                return self.term.print(
+                    f"Browser Error: {res.get('msg') or cache.get('msg')}"
+                )
+            return self.term.print(
+                "Cache, cookies and local storage cleared. Reload open pages."
+            )
+
+        self.term.print(
+            "Usage: /F CLEAR CACHE | COOKIES [origin] | SITE <origin> | ALL"
+        )
         return None
 
     def cmd_logout(self):
@@ -1569,6 +1652,17 @@ SITE PERMISSIONS
   ~/.config/fryvo/permissions.json and matched by origin (scheme://host).
   Private workspaces keep permissions only in memory until closed.
   Example: /f perm allow https://meet.example media-audio-video
+
+SITE DATA
+  /f clear cache              clear HTTP cache of all profiles
+  /f clear cookies            clear all cookies (asks confirmation)
+  /f clear cookies <origin>   clear non-HttpOnly cookies of one open origin
+  /f clear site <origin>      clear cookies and local storage of an origin
+  /f clear all                clear cache, cookies and local storage
+  How it works: cache and all-cookie clearing use QtWebEngine's profile
+  APIs. Per-origin clearing runs in open pages of that origin and removes
+  document.cookie, localStorage, sessionStorage, Cache Storage and
+  IndexedDB; HttpOnly cookies require /f clear cookies or /f profile logout.
 
 AD BLOCKING
   /f adblock[a] [on|off|status|reload]

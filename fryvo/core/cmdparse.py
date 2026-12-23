@@ -94,7 +94,7 @@ FULL_WORDS = {
     "history", "session", "workspace", "status", "help", "version", "exit",
     "find", "zoom", "bookmark", "stop", "hardreload", "mute", "download",
     "vault", "adblock", "ram", "memory", "lowram", "play", "perm",
-    "permissions",
+    "permissions", "clear",
 }
 
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)

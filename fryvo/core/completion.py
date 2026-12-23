@@ -55,6 +55,7 @@ _FULL_KINDS.update({
     "vault": "opt",
     "perm": "opt",
     "permissions": "opt",
+    "clear": "opt",
 })
 
 _VAULT_SUBS = {
@@ -330,6 +331,17 @@ def _complete_argument(name, sub, token, ctx):
                 ("on", "mute audio"),
                 ("off", "unmute audio"),
                 ("toggle", "toggle audio"),
+            ],
+            token,
+        )
+
+    if name == "clear" and sub is None:
+        return _filter_candidates(
+            [
+                ("cache", "clear HTTP cache"),
+                ("cookies", "clear cookies (optionally one origin)"),
+                ("site", "clear cookies and storage of one origin"),
+                ("all", "clear cache, cookies and local storage"),
             ],
             token,
         )
