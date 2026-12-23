@@ -123,6 +123,15 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   a hidden or closed window discards its page (`LifecycleState.Discarded`) and
   restores it when shown. `Ctrl+C` exits only the terminal; the daemon keeps
   running, and `/F EXIT` closes everything.
+- **Low-RAM mode for weak machines** — enabled automatically at `<= 1.5 GB`
+  RAM or with `/f lowram on`. A hidden window fully destroys its
+  `QWebEnginePage` after 2 seconds (the renderer process exits too) and
+  recreates it from the saved URL on wake; a watchdog unloads sleeping
+  workspaces when free RAM drops below 10%. JS heap is capped at 96 MB,
+  caches are reduced, bfcache/prefetch/spare renderer are disabled.
+- **Lightweight YouTube** — `/f play [audio|480|720|1080] <url>` starts `mpv`
+  + `yt-dlp` as a separate process (480p H.264/AVC by default) instead of a
+  Chromium page costing hundreds of megabytes.
 
 ## Requirements and compatibility
 
@@ -491,6 +500,8 @@ the next `./run.sh` starts the updated version.
 | `/fm on`, `/fm off`, `/fm` | page audio: mute, unmute, toggle (also `Ctrl+M`) |
 | `/fa`, `/fa off`, `/fa status`, `/fa reload` | ad blocker: on/off, statistics, reload user list |
 | `/f ram`, `/f ram off`, `/f ram status` | FRYVO and system RAM; prompt indicator |
+| `/f lowram on`, `/f lowram off`, `/f lowram auto`, `/f lowram status` | low-RAM mode for weak machines (1 GB RAM) |
+| `/f play 480 youtube.com/watch?v=…` | play YouTube in external mpv (480p by default) |
 | `/fwc study` | create workspace `study` (`/F WORKSPACE CREATE`) |
 | `/fwp` | create a private workspace |
 | `/fwl`, `/fwu study`, `/fwd study` | list, switch/wake, close workspace |
@@ -888,6 +899,8 @@ Built-in engines:
 | `/f ram` or `/f memory` | show FRYVO memory (PSS/RSS) and free system memory |
 | `/f ram on` / `/f ram off` | enable/disable the prompt indicator (saved in `config.json`) |
 | `/f ram status` | same as `/f ram` |
+| `/f lowram [on|off|auto|status]` | low-RAM mode: full unloading of sleeping pages and tight memory limits |
+| `/f play [audio|480|720|1080] <url>` | YouTube/video in external `mpv` (requires `mpv` and `yt-dlp`) |
 
 The indicator appears in the prompt after the workspace name:
 `fryvo[main] RAM 312M>`. It sums PSS of the daemon and `QtWebEngineProcess`
@@ -897,6 +910,48 @@ green, yellow below 20%, red below 10%. Values are cached for one second to
 avoid scanning `/proc` on every keypress. `/fi` also prints RAM and system
 memory. The indicator is enabled by default; `/f ram off` only hides it and
 does not affect browsing.
+
+### Low-RAM mode (1 GB RAM)
+
+| Command | Description |
+| --- | --- |
+| `/f lowram` or `/f lowram status` | show the mode and current setting |
+| `/f lowram on` / `/f lowram off` / `/f lowram auto` | force on/off or auto-detect (default `auto`) |
+
+In `auto` mode low-RAM turns on when the system reports `<= 1.5 GB` RAM;
+`FRYVO_LOW_RAM=1/0` overrides `config.json`. Restart the daemon after changing
+it (`/f exit`, then open a page): Chromium flags apply at startup only. Unlike
+normal mode, a hidden workspace **destroys the page and view completely** after
+2 seconds (the `QtWebEngineProcess` renderer exits; URL/zoom/mute are saved and
+restored on wake); a watchdog checks free RAM every 5 seconds and unloads all
+sleeping workspaces when it drops below 10% (at least 64 MB); JS heap is
+capped at 96 MB, disk/media caches at 16/8 MB, and bfcache, prefetch and the
+spare renderer are disabled. The watchdog never closes the active visible
+window, so the page you are reading is not lost. Current state is shown by
+`/f ram status` and `/fi` as a `Low-RAM` line.
+
+### Very weak machines: 1 GB RAM
+
+Keeping GitHub, YouTube and Telegram Web all live in Chromium will not fit in
+1 GB: a single renderer alone takes 300–450 MB PSS. A workable setup:
+
+1. Enable **zram** (512–1024 MB, `zstd`/`lz4`) and `vm.swappiness=100`; use a
+   light WM without a compositor (Openbox/i3/LXQt).
+2. Keep only one active workspace in FRYVO; close the rest — in low-RAM mode
+   they completely release the renderer. Browse GitHub in one workspace and
+   use `git`/`gh` for code, issues and PRs where possible.
+3. Play YouTube with `/f play 480 <url>` or directly:
+   ```bash
+   mpv --no-config      --ytdl-format="bv*[height<=480][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=480]+ba/b[height<=480]"      "https://youtube.com/watch?v=..."
+   ```
+   480p H.264 decodes in software and uses ~50–100 MB; 1080p VP9/AV1 on
+   1 GB will thrash swap. Use `/f play audio` for music.
+4. Run native Telegram Desktop (no Chromium engine) and close it when unused;
+   Telegram Web in the browser is a fallback for one workspace with all other
+   workspaces unloaded.
+
+Check real usage with `/f ram status`: it sums PSS of the daemon and every
+`QtWebEngineProcess`, so numbers are more honest than summing RSS.
 
 ### System commands
 
@@ -1080,7 +1135,9 @@ SessionWindow windows (one per workspace)
 - `fryvo/core/lock.py` — file locks (flock) for the daemon and config.
 - `fryvo/core/adblock.py` — ad blocker rules and thread-safe state;
   `memory.py` — RAM snapshot from `/proc` for the indicator;
-  `render.py` — Chromium flags and software/hardware rendering selection.
+  `lowram.py` — low-RAM auto-detection and settings; `render.py` — Chromium
+  flags and software/hardware rendering selection; `player.py` — external
+  `mpv`/`yt-dlp` launcher for `/f play`.
 - `fryvo/core/search_engines.py`, `history_manager.py`, `bookmarks.py`,
   `downloads.py`, `profile.py`, `vault.py`, `privacy.py`, `config.py`,
   `paths.py`, `colors.py` — search, history, bookmarks, downloads, profile,
@@ -1107,6 +1164,9 @@ FRYVO is optimized for low memory usage:
   profile push service.
 - **WebGL, Accelerated 2D Canvas, DNS prefetch and hyperlink auditing are
   disabled**, and hardware GPU is off by default (see below).
+- **Low-RAM mode**: at `<= 1.5 GB` RAM or with `/f lowram on`, a sleeping
+  page is destroyed completely (not only `Discarded`) and a watchdog guards
+  against memory pressure; see "Very weak machines" for details.
 - **Lazy window creation**: `/fwc` alone does not create a `QWebEnginePage`;
   the window and page appear on first use/navigation.
 - **Sleeping workspaces**: hiding or closing a normal window switches the page
@@ -1150,6 +1210,7 @@ set when launched through the CLI (`fryvo/core/render.py`).
 | Variable | Purpose |
 | --- | --- |
 | `FRYVO_GPU=1` (or `true`/`yes`/`on`) | enable hardware rendering instead of software (daemon restart required) |
+| `FRYVO_LOW_RAM=1/0` (or `true`/`false`) | force low-RAM mode on/off (overrides `config.json`; daemon restart required) |
 | `XDG_CONFIG_HOME` | base config directory (default `~/.config`); FRYVO uses `$XDG_CONFIG_HOME/fryvo` |
 | `XDG_DATA_HOME` | base data directory (default `~/.local/share`); FRYVO uses `$XDG_DATA_HOME/fryvo` |
 | `XDG_STATE_HOME` | base state directory (default `~/.local/state`); FRYVO uses `$XDG_STATE_HOME/fryvo` |
