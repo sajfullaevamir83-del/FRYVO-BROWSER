@@ -713,3 +713,228 @@ def test_log_rotation_keeps_private_permissions(tmp_path):
     finally:
         logger.removeHandler(handler)
         handler.close()
+
+
+def test_low_ram_unload_destroys_page_and_remembers_state():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeUrl:
+        def toString(self):
+            return "https://example.com/page"
+
+    class FakePage:
+        def __init__(self):
+            self.deleted = False
+
+        def url(self):
+            return FakeUrl()
+
+        def title(self):
+            return "Example"
+
+        def isAudioMuted(self):
+            return True
+
+        def deleteLater(self):
+            self.deleted = True
+
+    class FakeView:
+        def __init__(self):
+            self.deleted = False
+
+        def zoomFactor(self):
+            return 1.5
+
+        def deleteLater(self):
+            self.deleted = True
+
+    class FakeWin:
+        name = "main"
+        private = True
+        _unloaded = False
+        _page_discarded = False
+        _closing = False
+        _unloaded_url = "about:blank"
+        _unloaded_title = ""
+        _unloaded_zoom = 1.0
+        _unloaded_muted = False
+        page = FakePage()
+        view = FakeView()
+        current_url = bm.SessionWindow.current_url
+        current_title = bm.SessionWindow.current_title
+        _unload_page = bm.SessionWindow._unload_page
+        is_unloaded = bm.SessionWindow.is_unloaded
+        is_sleeping = bm.SessionWindow.is_sleeping
+
+        def isVisible(self):
+            return False
+
+        def takeCentralWidget(self):
+            return None
+
+    win = FakeWin()
+    old_page, old_view = win.page, win.view
+    assert bm.SessionWindow._unload_page(win) is True
+    assert win.page is None and win.view is None
+    assert old_page.deleted and old_view.deleted
+    assert win.is_unloaded() is True
+    assert win.is_sleeping() is True
+    assert win.current_url() == "https://example.com/page"
+    assert win.current_title() == "Example"
+    # Повторная выгрузка уже выгруженного окна безопасна.
+    assert bm.SessionWindow._unload_page(win) is False
+
+
+def test_unloaded_page_keeps_zoom_and_mute_without_qt_objects():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        name = "main"
+        private = True
+        page = None
+        view = None
+        _unloaded = True
+        _unloaded_url = "https://github.com/"
+        _unloaded_title = "GitHub"
+        _unloaded_zoom = 1.25
+        _unloaded_muted = True
+        current_url = bm.SessionWindow.current_url
+        current_title = bm.SessionWindow.current_title
+        is_muted = bm.SessionWindow.is_muted
+        set_muted = bm.SessionWindow.set_muted
+        zoom_percent = bm.SessionWindow.zoom_percent
+        _zoom_factor = bm.SessionWindow._zoom_factor
+        set_zoom_factor = bm.SessionWindow.set_zoom_factor
+        ZOOM_MIN = bm.SessionWindow.ZOOM_MIN
+        ZOOM_MAX = bm.SessionWindow.ZOOM_MAX
+
+    win = FakeWin()
+    assert win.current_url() == "https://github.com/"
+    assert win.current_title() == "GitHub"
+    assert win.is_muted() is True
+    assert win.zoom_percent() == 125
+    assert win.set_zoom_factor(2.0) == 2.0
+    assert win._unloaded_zoom == 2.0
+    assert win.set_muted(False) is False
+    assert win._unloaded_muted is False
+
+
+def test_ensure_page_restores_url_and_skips_history(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakePage:
+        def __init__(self):
+            self.urls = []
+
+        def setUrl(self, url):
+            self.urls.append(url.toString())
+
+    class FakeWin:
+        name = "work"
+        private = True
+        _unloaded = True
+        _page_discarded = True
+        _unloaded_url = "https://saved.example/x"
+        _unloaded_zoom = 1.25
+        _unloaded_muted = True
+        _restoring = False
+        _skip_record = False
+        _ensure_page = bm.SessionWindow._ensure_page
+
+    # Подменяем создание реального QWebEnginePage лёгкой заглушкой.
+    created = []
+
+    win = FakeWin()
+
+    def fake_create():
+        created.append(True)
+        win.page = FakePage()
+        win.view = None
+
+    win._create_page = fake_create
+    bm.SessionWindow._ensure_page(win)
+    assert created == [True]
+    assert win._unloaded is False
+    assert win._page_discarded is False
+    assert win._skip_record is True
+    assert win.page.urls == ["https://saved.example/x"]
+
+
+def test_private_page_destroy_keeps_profile_until_real_close(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    released = []
+    monkeypatch.setattr(
+        bm, "_release_private_profile", lambda profile: released.append(profile)
+    )
+
+    class FakeWin:
+        private = True
+        _closing = False
+        profile = object()
+
+    win = FakeWin()
+    bm.SessionWindow._on_page_destroyed(win)
+    assert released == []
+    win._closing = True
+    bm.SessionWindow._on_page_destroyed(win)
+    assert released == [win.profile]
+
+
+def test_memory_guard_unloads_only_sleeping_workspaces(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        def __init__(self, visible=False, unloaded=False):
+            self.visible = visible
+            self.unloaded = unloaded
+            self.unloaded_calls = 0
+
+        def isVisible(self):
+            return self.visible
+
+        def is_unloaded(self):
+            return self.unloaded
+
+        def unload_now(self):
+            if self.visible:
+                return False
+            self.unloaded_calls += 1
+            self.unloaded = True
+            return True
+
+    hidden = FakeWin(visible=False)
+    visible = FakeWin(visible=True)
+    sleeping = FakeWin(visible=False, unloaded=True)
+    monkeypatch.setattr(bm, "windows", {"h": hidden, "v": visible, "s": sleeping})
+    monkeypatch.setattr(bm, "_LOW_RAM_CACHE", True)
+    monkeypatch.setattr(
+        bm,
+        "system_memory",
+        lambda: {
+            "system_total": 1024**3,
+            "system_available": 80 * 1024**2,
+        },
+    )
+    assert bm.memory_guard_tick(now=100.0) == 1
+    assert hidden.unloaded_calls == 1
+    assert visible.unloaded_calls == 0
+    assert sleeping.unloaded_calls == 0
+
+    # При достатке памяти и в выключенном low-RAM режиме ничего не трогаем.
+    monkeypatch.setattr(
+        bm,
+        "system_memory",
+        lambda: {
+            "system_total": 1024**3,
+            "system_available": 500 * 1024**2,
+        },
+    )
+    assert bm.memory_guard_tick(now=200.0) == 0
+    monkeypatch.setattr(bm, "_LOW_RAM_CACHE", False)
+    assert bm.memory_guard_tick(now=300.0) == 0

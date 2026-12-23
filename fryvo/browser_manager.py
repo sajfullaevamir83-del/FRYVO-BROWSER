@@ -16,6 +16,7 @@
 
 import sys
 import os
+import time
 import re
 import json
 import math
@@ -39,6 +40,8 @@ from fryvo.core.profile import ProfileStore, build_accept_language, normalize_la
 from fryvo.core.history_manager import HistoryManager
 from fryvo.core.downloads import DownloadManager
 from fryvo.core.adblock import AdBlockController, enabled_from_config
+from fryvo.core.lowram import low_ram_enabled
+from fryvo.core.memory import system_memory
 from fryvo.core.config import ConfigStore
 from fryvo.core import privacy
 from fryvo.core.url_detect import normalize_url
@@ -466,7 +469,10 @@ def _apply_language(header):
             continue
     for win in list(windows.values()):
         try:
-            url = win.page.url()
+            page = getattr(win, "page", None)
+            if page is None:
+                continue
+            url = page.url()
             if url.isValid() and url.scheme() in ("http", "https"):
                 win.reload()
         except RuntimeError:
@@ -572,6 +578,9 @@ class SessionWindow(QMainWindow):
     ZOOM_MIN = 0.25
     ZOOM_MAX = 5.0
     ZOOM_STEP = 1.1
+    # В low-RAM режиме даём пользователю короткое окно на переключение
+    # workspace, а затем полностью уничтожаем страницу и её renderer.
+    UNLOAD_DELAY_MS = 2000
 
     def __init__(self, name, private=False):
         super().__init__()
@@ -611,17 +620,6 @@ class SessionWindow(QMainWindow):
             # Общий профиль: логины одни на все рабочие пространства
             self.profile = get_shared_profile()
 
-        self.page = FryvoPage(self.profile, self)
-        _configure_page_settings(self.page.settings())
-        self.page.featurePermissionRequested.connect(
-            self._on_feature_permission_requested
-        )
-        self.page.urlChanged.connect(self._on_url_changed)
-        self.page.titleChanged.connect(self._on_title_changed)
-        self.page.loadFinished.connect(self._on_load_finished)
-        self.page.renderProcessTerminated.connect(
-            self._on_render_process_terminated
-        )
         # Переход из истории (/F HISTORY GO) не должен создавать дубликат
         # записи в истории - следующий успешный loadFinished пропускаем.
         self._skip_record = False
@@ -629,19 +627,29 @@ class SessionWindow(QMainWindow):
         self._traversal_pending = False
         # Скрытое окно отдаёт память рендерера (LifecycleState.Discarded).
         self._page_discarded = False
+        # В low-RAM режиме страница может быть уничтожена целиком.
+        self._unloaded = False
+        self._unloaded_url = "about:blank"
+        self._unloaded_title = ""
+        self._unloaded_zoom = 1.0
+        self._unloaded_muted = False
+        self._closing = False
         # Последняя неудачная загрузка страницы (показывается в /F STATUS).
         self.last_error = ""
         # Последний запрос поиска по странице (для NEXT/PREV)
         self._find_text = ""
         # Восстановление состояния при открытии окна не пишет его обратно.
         self._restoring = False
-
         # Полный экран: кнопка на странице (YouTube и др.) и клавиша F11
         self._fs_was_full = False
-        self.page.settings().setAttribute(
-            QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
-        )
-        self.page.fullScreenRequested.connect(self._on_fullscreen_requested)
+        self.page = None
+        self.view = None
+        self._unload_timer = QTimer(self)
+        self._unload_timer.setSingleShot(True)
+        self._unload_timer.timeout.connect(self._unload_page)
+
+        self._create_page()
+
         QShortcut(QKeySequence(Qt.Key.Key_F11), self).activated.connect(self.toggle_fullscreen)
         # Масштаб страницы: Ctrl++, Ctrl+-, Ctrl+0
         QShortcut(QKeySequence("Ctrl++"), self).activated.connect(self.zoom_in)
@@ -653,13 +661,121 @@ class SessionWindow(QMainWindow):
         # Беззвучный режим страницы: Ctrl+M
         QShortcut(QKeySequence("Ctrl+M"), self).activated.connect(self.toggle_mute)
 
-        if private:
-            self.page.destroyed.connect(
-                lambda *_, p=self.profile: _release_private_profile(p)
-            )
+    def _create_page(self):
+        """Создать QWebEnginePage и QWebEngineView для окна."""
+        self.page = FryvoPage(self.profile, self)
+        _configure_page_settings(self.page.settings())
+        self.page.featurePermissionRequested.connect(
+            self._on_feature_permission_requested
+        )
+        self.page.urlChanged.connect(self._on_url_changed)
+        self.page.titleChanged.connect(self._on_title_changed)
+        self.page.loadFinished.connect(self._on_load_finished)
+        self.page.renderProcessTerminated.connect(
+            self._on_render_process_terminated
+        )
+        self.page.settings().setAttribute(
+            QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
+        )
+        self.page.fullScreenRequested.connect(self._on_fullscreen_requested)
         self.view = QWebEngineView(self)
         self.view.setPage(self.page)
+        self.view.setZoomFactor(self._unloaded_zoom)
+        self.page.setAudioMuted(bool(self._unloaded_muted))
         self.setCentralWidget(self.view)
+        if self.private:
+            self.page.destroyed.connect(self._on_page_destroyed)
+
+    def _on_page_destroyed(self, *_):
+        # При выгрузке спящей приватной страницы профиль должен жить дальше:
+        # сессия сохраняется до реального закрытия окна.
+        if self.private and getattr(self, "_closing", False):
+            _release_private_profile(self.profile)
+
+    def _ensure_page(self, restore_url=True):
+        """Вернуть уничтоженную low-RAM страницу и восстановить её URL."""
+        if not self._unloaded and self.page is not None:
+            return
+        self._create_page()
+        self._unloaded = False
+        self._page_discarded = False
+        url = self._unloaded_url
+        if restore_url and url and url != "about:blank":
+            self._restoring = True
+            self._skip_record = True
+            try:
+                self.page.setUrl(_url_to_qurl(url))
+                log.info("Restored %s -> %s", self.name, url)
+            finally:
+                self._restoring = False
+
+    def _unload_page(self):
+        """Уничтожить страницу полностью, чтобы завершился renderer.
+
+        В отличие от LifecycleState.Discarded, удаление QWebEnginePage
+        освобождает не только DOM, но и базовые страницы renderer-процесса.
+        URL/масштаб/звук сохраняются и восстанавливаются при показе окна.
+        """
+        try:
+            if (
+                getattr(self, "_unloaded", False)
+                or getattr(self, "_closing", False)
+                or self.isVisible()
+            ):
+                return False
+        except RuntimeError:
+            return False
+        page = getattr(self, "page", None)
+        view = getattr(self, "view", None)
+        if page is None and view is None:
+            self._unloaded = True
+            return False
+        try:
+            self._unloaded_url = self.current_url()
+            self._unloaded_title = self.current_title()
+            if view is not None:
+                self._unloaded_zoom = float(view.zoomFactor())
+            if page is not None:
+                self._unloaded_muted = bool(page.isAudioMuted())
+        except (RuntimeError, AttributeError, TypeError, ValueError):
+            pass
+        if not self.private:
+            _save_window_state(self.name, self)
+        self._unloaded = True
+        self._page_discarded = False
+        self.page = None
+        self.view = None
+        try:
+            self.takeCentralWidget()
+        except (AttributeError, RuntimeError):
+            pass
+        if view is not None:
+            try:
+                view.deleteLater()
+            except RuntimeError:
+                pass
+        if page is not None:
+            try:
+                page.deleteLater()
+            except RuntimeError:
+                pass
+        log.info("Unloaded page of workspace %s", self.name)
+        return True
+
+    def is_unloaded(self):
+        return bool(getattr(self, "_unloaded", False))
+
+    def unload_now(self):
+        """Немедленно выгрузить невидимое окно (watchdog / нехватка ОЗУ)."""
+        if self.isVisible():
+            return False
+        timer = getattr(self, "_unload_timer", None)
+        if timer is not None:
+            try:
+                timer.stop()
+            except RuntimeError:
+                pass
+        return self._unload_page()
 
     def toggle_fullscreen(self):
         if self.isFullScreen():
@@ -701,10 +817,20 @@ class SessionWindow(QMainWindow):
         )
 
     def current_url(self):
-        return self.page.url().toString() or "about:blank"
+        if self.page is None:
+            return self._unloaded_url or "about:blank"
+        try:
+            return self.page.url().toString() or "about:blank"
+        except RuntimeError:
+            return self._unloaded_url or "about:blank"
 
     def current_title(self):
-        return self.page.title() or ""
+        if self.page is None:
+            return self._unloaded_title
+        try:
+            return self.page.title() or ""
+        except RuntimeError:
+            return self._unloaded_title
 
     def _record_visit(self, url):
         """Записать успешный переход в историю воркспейса (не приватного)."""
@@ -777,6 +903,7 @@ class SessionWindow(QMainWindow):
             self._record_visit(self.current_url())
 
     def navigate(self, url, record=True):
+        self._ensure_page(restore_url=False)
         self._skip_record = not record
         self._traversal_pending = False
         self.last_error = ""
@@ -795,28 +922,38 @@ class SessionWindow(QMainWindow):
         the window.
         """
         self.show()
+        if self.view is None:
+            self._ensure_page()
         self.raise_()
         self.activateWindow()
-        self.view.setFocus(Qt.FocusReason.OtherFocusReason)
+        if self.view is not None:
+            self.view.setFocus(Qt.FocusReason.OtherFocusReason)
         QTimer.singleShot(150, self._reassert_focus)
 
     def _reassert_focus(self):
-        self.raise_()
-        self.activateWindow()
-        self.view.setFocus(Qt.FocusReason.OtherFocusReason)
+        try:
+            self.raise_()
+            self.activateWindow()
+            if self.view is not None:
+                self.view.setFocus(Qt.FocusReason.OtherFocusReason)
+        except RuntimeError:
+            pass
 
     def back(self):
-        if self.page.history().canGoBack():
+        page = getattr(self, "page", None)
+        if page is not None and page.history().canGoBack():
             self._traversal_pending = True
-            self.page.triggerAction(QWebEnginePage.WebAction.Back)
+            page.triggerAction(QWebEnginePage.WebAction.Back)
 
     def forward(self):
-        if self.page.history().canGoForward():
+        page = getattr(self, "page", None)
+        if page is not None and page.history().canGoForward():
             self._traversal_pending = True
-            self.page.triggerAction(QWebEnginePage.WebAction.Forward)
+            page.triggerAction(QWebEnginePage.WebAction.Forward)
 
     def reload(self):
-        self.page.triggerAction(QWebEnginePage.WebAction.Reload)
+        if self.page is not None:
+            self.page.triggerAction(QWebEnginePage.WebAction.Reload)
 
     def hard_reload(self):
         """Перезагрузить страницу мимо кеша (ReloadAndBypassCache).
@@ -825,7 +962,10 @@ class SessionWindow(QMainWindow):
         штатное действие уже существующей QWebEnginePage.
         """
         self._find_text = ""
-        self.page.triggerAction(QWebEnginePage.WebAction.ReloadAndBypassCache)
+        if self.page is not None:
+            self.page.triggerAction(
+                QWebEnginePage.WebAction.ReloadAndBypassCache
+            )
 
     def stop(self):
         """Остановить загрузку текущей страницы (WebAction.Stop).
@@ -833,9 +973,12 @@ class SessionWindow(QMainWindow):
         Тоже без новых объектов: просто сигнал существующей странице
         прекратить сетевую загрузку и освободить её буферы.
         """
-        self.page.triggerAction(QWebEnginePage.WebAction.Stop)
+        if self.page is not None:
+            self.page.triggerAction(QWebEnginePage.WebAction.Stop)
 
     def is_muted(self):
+        if self.page is None:
+            return bool(getattr(self, "_unloaded_muted", False))
         try:
             return bool(self.page.isAudioMuted())
         except (AttributeError, RuntimeError):
@@ -843,7 +986,11 @@ class SessionWindow(QMainWindow):
 
     def set_muted(self, muted):
         """Включить/выключить звук страницы (флаг на существующей странице)."""
-        self.page.setAudioMuted(bool(muted))
+        muted = bool(muted)
+        if self.page is None:
+            self._unloaded_muted = muted
+        else:
+            self.page.setAudioMuted(muted)
         if not self.private:
             # mute-состояние переживает перезапуск демона
             _save_window_state(self.name, self)
@@ -852,8 +999,17 @@ class SessionWindow(QMainWindow):
     def toggle_mute(self):
         return self.set_muted(not self.is_muted())
 
+    def _zoom_factor(self):
+        view = getattr(self, "view", None)
+        if view is not None:
+            try:
+                return float(view.zoomFactor())
+            except RuntimeError:
+                pass
+        return float(getattr(self, "_unloaded_zoom", 1.0))
+
     def zoom_percent(self):
-        return round(self.view.zoomFactor() * 100)
+        return round(self._zoom_factor() * 100)
 
     def set_zoom_factor(self, factor):
         try:
@@ -863,17 +1019,20 @@ class SessionWindow(QMainWindow):
         if not math.isfinite(factor):
             factor = 1.0
         factor = max(self.ZOOM_MIN, min(self.ZOOM_MAX, factor))
-        self.view.setZoomFactor(factor)
+        if self.view is None:
+            self._unloaded_zoom = factor
+        else:
+            self.view.setZoomFactor(factor)
         if not self.private:
             # масштаб пространства переживает перезапуск демона
             _save_window_state(self.name, self)
         return factor
 
     def zoom_in(self):
-        return self.set_zoom_factor(self.view.zoomFactor() * self.ZOOM_STEP)
+        return self.set_zoom_factor(self._zoom_factor() * self.ZOOM_STEP)
 
     def zoom_out(self):
-        return self.set_zoom_factor(self.view.zoomFactor() / self.ZOOM_STEP)
+        return self.set_zoom_factor(self._zoom_factor() / self.ZOOM_STEP)
 
     def zoom_reset(self):
         return self.set_zoom_factor(1.0)
@@ -885,12 +1044,14 @@ class SessionWindow(QMainWindow):
         """Найти text на странице; без text повторяет прошлый запрос."""
         if text is not None:
             self._find_text = text
-        if not self._find_text:
+        if not self._find_text or self.page is None:
             return None
         return _find_on_page(self.page, self._find_text, backward=backward)
 
     def clear_find(self):
         self._find_text = ""
+        if self.page is None:
+            return None
         return _find_on_page(self.page, "")
 
     def _discard_page(self):
@@ -902,21 +1063,30 @@ class SessionWindow(QMainWindow):
         проверяем isVisible() - таймер мог сработать после повторного show().
         """
         try:
-            if self._page_discarded or self.isVisible():
+            if (
+                getattr(self, "_unloaded", False)
+                or getattr(self, "_page_discarded", False)
+                or self.isVisible()
+            ):
                 return
         except RuntimeError:
             # Окно уже удалено (например, /fwd после скрытия) - выгружать нечего.
+            return
+        page = getattr(self, "page", None)
+        if page is None:
             return
         states = getattr(QWebEnginePage, "LifecycleState", None)
         if states is None:
             return
         try:
-            self.page.setLifecycleState(states.Discarded)
+            page.setLifecycleState(states.Discarded)
             self._page_discarded = True
         except (RuntimeError, TypeError):
             pass
 
     def _activate_page(self):
+        if self.page is None:
+            return
         if not self._page_discarded:
             return
         self._page_discarded = False
@@ -942,16 +1112,28 @@ class SessionWindow(QMainWindow):
 
     def is_sleeping(self):
         """Workspace существует, но окно скрыто/страница выгружена."""
-        return self._page_discarded or not self.isVisible()
+        return (
+            bool(getattr(self, "_unloaded", False))
+            or self._page_discarded
+            or not self.isVisible()
+        )
 
     def showEvent(self, event):
         super().showEvent(event)
+        timer = getattr(self, "_unload_timer", None)
+        if timer is not None:
+            timer.stop()
+        self._ensure_page()
         self._activate_page()
 
     def hideEvent(self, event):
         super().hideEvent(event)
         # Любое скрытие (крестик, минимизация, /f exit) усыпляет страницу.
         QTimer.singleShot(0, self._discard_page)
+        if low_ram_active():
+            timer = getattr(self, "_unload_timer", None)
+            if timer is not None:
+                timer.start(self.UNLOAD_DELAY_MS)
 
     def _wipe_private_profile(self):
         """Явно стереть cookies/кеш/visited links перед удалением профиля."""
@@ -972,9 +1154,16 @@ class SessionWindow(QMainWindow):
             # куки/кеш и освобождает профиль. Имя остаётся в CLI, а
             # следующее открытие создаст чистый приватный профиль.
             event.accept()
+            self._closing = True
+            timer = getattr(self, "_unload_timer", None)
+            if timer is not None:
+                timer.stop()
             windows.pop(self.name, None)
             self._wipe_private_profile()
-            self.page.deleteLater()
+            if self.page is not None:
+                self.page.deleteLater()
+            else:
+                _release_private_profile(self.profile)
             self.deleteLater()
             log.info("Private workspace closed and wiped")
             return
@@ -991,6 +1180,78 @@ app = QApplication(sys.argv)
 # рабочее пространство, и браузер не завершится сам.
 app.setQuitOnLastWindowClosed(False)
 windows = {}
+
+# ---------- low-RAM режим и watchdog памяти ----------
+
+_LOW_RAM_CACHE = None
+_memory_guard_timer = None
+_last_pressure_log = 0.0
+MEMORY_GUARD_MS = 5000
+MIN_FREE_BYTES = 64 * 1024 * 1024
+FREE_RATIO = 0.10
+
+
+def low_ram_active():
+    """Включён ли low-RAM режим (решение фиксируется при старте демона)."""
+    global _LOW_RAM_CACHE
+    if _LOW_RAM_CACHE is None:
+        try:
+            _LOW_RAM_CACHE = low_ram_enabled(ConfigStore())
+        except Exception:
+            _LOW_RAM_CACHE = False
+    return bool(_LOW_RAM_CACHE)
+
+
+def _unload_sleeping_windows():
+    """Немедленно выгрузить все скрытые страницы; вернуть их число."""
+    unloaded = 0
+    for win in list(windows.values()):
+        try:
+            if win.isVisible() or win.is_unloaded():
+                continue
+            if win.unload_now():
+                unloaded += 1
+        except (RuntimeError, AttributeError):
+            continue
+    return unloaded
+
+
+def memory_guard_tick(now=None):
+    """При нехватке свободной ОЗУ выгрузить спящие workspace'ы.
+
+    Активное (видимое) окно не трогаем: пользователь может читать страницу,
+    а её потеря заметнее, чем кратковременная нехватка памяти. Вызывается
+    QTimer'ом только в low-RAM режиме.
+    """
+    global _last_pressure_log
+    if not low_ram_active():
+        return 0
+    info = system_memory()
+    total = info.get("system_total")
+    available = info.get("system_available")
+    if not isinstance(total, int) or not isinstance(available, int):
+        return 0
+    if total <= 0:
+        return 0
+    threshold = max(MIN_FREE_BYTES, int(total * FREE_RATIO))
+    if available > threshold:
+        return 0
+    unloaded = _unload_sleeping_windows()
+    if unloaded:
+        log.info(
+            "Low memory (%d MiB free): unloaded %d sleeping workspace(s)",
+            available // (1024 * 1024),
+            unloaded,
+        )
+    else:
+        stamp = time.monotonic() if now is None else float(now)
+        if stamp - _last_pressure_log >= 60.0:
+            _last_pressure_log = stamp
+            log.warning(
+                "Low memory (%d MiB free): no sleeping workspace left to unload",
+                available // (1024 * 1024),
+            )
+    return unloaded
 
 
 def create_window(name, private=False, restore=True):
@@ -1322,6 +1583,7 @@ def handle_ipc_main_thread(request):
     elif action == "exit":
         log.info("Exit requested, closing %d window(s)", len(windows))
         for win in list(windows.values()):
+            win._closing = True
             win.hide()
             win.deleteLater()
         windows.clear()
@@ -1386,6 +1648,7 @@ def handle_ipc(request):
 
 
 def main():
+    global _LOW_RAM_CACHE, _memory_guard_timer
     lock = FileLock(daemon_lock_path())
     try:
         lock.acquire(blocking=False)
@@ -1397,10 +1660,20 @@ def main():
         sys.exit(1)
     try:
         setup_logging()
+        config = ConfigStore()
         try:
-            adblock.set_enabled(enabled_from_config(ConfigStore()))
+            adblock.set_enabled(enabled_from_config(config))
         except Exception:
             log.exception("Failed to load ad block setting")
+        try:
+            _LOW_RAM_CACHE = low_ram_enabled(config)
+        except Exception:
+            _LOW_RAM_CACHE = False
+        log.info("Low-RAM mode: %s", "on" if _LOW_RAM_CACHE else "off")
+        if _LOW_RAM_CACHE:
+            _memory_guard_timer = QTimer()
+            _memory_guard_timer.timeout.connect(memory_guard_tick)
+            _memory_guard_timer.start(MEMORY_GUARD_MS)
         try:
             start_ipc_server(handle_ipc)
             code = app.exec()
