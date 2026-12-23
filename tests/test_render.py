@@ -51,3 +51,31 @@ def test_privacy_flags_are_present_and_lightweight():
         assert "--force-webrtc-ip-handling-policy=default_public_interface_only" in flags
         assert "Topics" in flags and "Fledge" in flags and "BrowsingTopics" in flags
         assert "--renderer-process-limit=1" in flags
+
+
+def test_low_ram_flags_tighten_heap_cache_and_background_work():
+    flags = render.chromium_flags({}, low_ram=True)
+    assert "--js-flags=--max-old-space-size=96" in flags
+    assert "--max-old-space-size=256" not in flags
+    assert "--disk-cache-size=16777216" in flags
+    assert "--media-cache-size=8388608" in flags
+    for feature in (
+        "SpareRendererForSitePerProcess",
+        "BackForwardCache",
+        "NoStatePrefetch",
+    ):
+        assert feature in flags
+    assert "--renderer-process-limit=1" in flags
+    assert "--disable-gpu" in flags
+
+
+def test_low_ram_flags_combine_with_gpu_mode():
+    flags = render.chromium_flags({"FRYVO_GPU": "1"}, low_ram=True)
+    assert "--disable-gpu" not in flags
+    assert "--js-flags=--max-old-space-size=96" in flags
+
+
+def test_normal_mode_keeps_defaults():
+    flags = render.chromium_flags({}, low_ram=False)
+    assert "--js-flags=--max-old-space-size=256" in flags
+    assert "--disk-cache-size" not in flags

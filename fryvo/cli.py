@@ -32,6 +32,7 @@ from fryvo.core.paths import (
     readline_history_path,
 )
 from fryvo.core.render import chromium_flags, gpu_enabled
+from fryvo.core.lowram import env_for_launch
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
 # only GNU Readline does. Importing it patches input() to support
@@ -79,7 +80,10 @@ def ensure_browser_manager():
     # графике); FRYVO_GPU=1 включает аппаратный режим для машин, где
     # GPU-контекст QtWebEngine не ломается.
     env = os.environ.copy()
-    env["QTWEBENGINE_CHROMIUM_FLAGS"] = chromium_flags()
+    low_ram, low_ram_env = env_for_launch(ConfigStore())
+    env["QTWEBENGINE_CHROMIUM_FLAGS"] = chromium_flags(low_ram=low_ram)
+    # Демон читает это же решение: флаги и выгрузка страниц не разойдутся.
+    env["FRYVO_LOW_RAM"] = low_ram_env
     if gpu_enabled():
         env.pop("LIBGL_ALWAYS_SOFTWARE", None)
     else:

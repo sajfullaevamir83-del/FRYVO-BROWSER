@@ -27,25 +27,71 @@ import os
 # Минимум лишнего расхода ОЗУ и телеметрии: один renderer на все workspace,
 # без фоновых сервисов и рекламных/трекинговых подсистем Privacy Sandbox,
 # с ограничением JS-кучи.
-COMMON_FLAGS = (
-    "--renderer-process-limit=1 --process-per-site "
-    "--disable-features=SitePerProcess,Translate,MediaRouter,OptimizationHints,"
-    "InterestCohort,Topics,Fledge,BrowsingTopics,AttributionReporting,"
-    "PrivacySandboxSettings4,PrivateAggregationApi,NetworkTimeServiceQuerying "
-    "--disable-background-networking --disable-component-update --disable-sync "
-    "--disable-default-apps --disable-extensions "
-    "--disable-domain-reliability --disable-client-side-phishing-detection "
-    "--disable-breakpad --no-pings "
-    "--force-webrtc-ip-handling-policy=default_public_interface_only "
-    "--js-flags=--max-old-space-size=256"
+BASE_FEATURES = (
+    "SitePerProcess",
+    "Translate",
+    "MediaRouter",
+    "OptimizationHints",
+    "InterestCohort",
+    "Topics",
+    "Fledge",
+    "BrowsingTopics",
+    "AttributionReporting",
+    "PrivacySandboxSettings4",
+    "PrivateAggregationApi",
+    "NetworkTimeServiceQuerying",
 )
 
+# Дополнительно для очень слабых машин (1 ГБ ОЗУ): не держим запасной
+# renderer, bfcache и предзагрузку страниц, ограничиваем дисковый/медиа кеш.
+LOW_RAM_FEATURES = (
+    "SpareRendererForSitePerProcess",
+    "BackForwardCache",
+    "PreconnectToSearch",
+    "NetworkPrediction",
+    "NoStatePrefetch",
+)
+LOW_RAM_JS_HEAP_MB = 96
+NORMAL_JS_HEAP_MB = 256
+LOW_RAM_DISK_CACHE_BYTES = 16 * 1024 * 1024
+LOW_RAM_MEDIA_CACHE_BYTES = 8 * 1024 * 1024
+
+
+def _common_flags(low_ram=False):
+    features = BASE_FEATURES + (LOW_RAM_FEATURES if low_ram else ())
+    heap = LOW_RAM_JS_HEAP_MB if low_ram else NORMAL_JS_HEAP_MB
+    flags = [
+        "--renderer-process-limit=1",
+        "--process-per-site",
+        "--disable-features=" + ",".join(features),
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-sync",
+        "--disable-default-apps",
+        "--disable-extensions",
+        "--disable-domain-reliability",
+        "--disable-client-side-phishing-detection",
+        "--disable-breakpad",
+        "--no-pings",
+        "--force-webrtc-ip-handling-policy=default_public_interface_only",
+        f"--js-flags=--max-old-space-size={heap}",
+    ]
+    if low_ram:
+        flags += [
+            f"--disk-cache-size={LOW_RAM_DISK_CACHE_BYTES}",
+            f"--media-cache-size={LOW_RAM_MEDIA_CACHE_BYTES}",
+        ]
+    return flags
+
+
+COMMON_FLAGS = " ".join(_common_flags(False))
+
 SOFTWARE_FLAGS = (
-    "--disable-gpu --disable-gpu-compositing --disable-software-rasterizer "
+    "--disable-gpu --disable-gpu-compositing --disable-software-rasterizer"
 )
 
 GPU_FLAGS = COMMON_FLAGS
-CHROMIUM_FLAGS = SOFTWARE_FLAGS + COMMON_FLAGS
+CHROMIUM_FLAGS = SOFTWARE_FLAGS + " " + COMMON_FLAGS
 
 _TRUE_VALUES = ("1", "true", "yes", "on")
 
@@ -57,6 +103,14 @@ def gpu_enabled(env=None):
     return value in _TRUE_VALUES
 
 
-def chromium_flags(env=None):
-    """Строка QTWEBENGINE_CHROMIUM_FLAGS для выбранного режима."""
-    return GPU_FLAGS if gpu_enabled(env) else CHROMIUM_FLAGS
+def chromium_flags(env=None, low_ram=False):
+    """Строка QTWEBENGINE_CHROMIUM_FLAGS для выбранного режима.
+
+    low_ram включает дополнительные ограничения памяти; вызывающий код
+    решает это через fryvo.core.lowram.low_ram_enabled(). По умолчанию
+    режим выключен, чтобы не менять поведение тестов и обычных машин.
+    """
+    common = " ".join(_common_flags(bool(low_ram)))
+    if gpu_enabled(env):
+        return common
+    return SOFTWARE_FLAGS + " " + common
