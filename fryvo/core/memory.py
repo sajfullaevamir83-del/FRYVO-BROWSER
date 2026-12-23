@@ -23,6 +23,7 @@
 """
 import math
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -34,6 +35,18 @@ except (AttributeError, OSError, ValueError):
     _PAGE_SIZE = 4096
 
 CACHE_TTL = 1.0
+# /proc/<pid>/stat читается не для каждого процесса на каждом снимке:
+# сессия и RSS процесса кешируются на PROC_STAT_TTL секунд, а список PID
+# берётся из /proc каждый раз, поэтому новые процессы видны сразу.
+PROC_STAT_TTL = 5.0
+_proc_stat_cache = {}
+_proc_stat_lock = threading.Lock()
+
+
+def reset_proc_cache():
+    """Сбросить кеш /proc/<pid>/stat (для тестов и измерений)."""
+    with _proc_stat_lock:
+        _proc_stat_cache.clear()
 
 
 def _read_text(path):
@@ -141,20 +154,42 @@ def browser_memory(pid=None):
         entries = os.listdir("/proc")
     except OSError:
         entries = []
-    for entry in entries:
-        if not entry.isdigit():
-            continue
-        child_pid = int(entry)
-        info = _proc_stat(child_pid)
-        if info is None or info[0] != session_id:
-            continue
-        pss = _proc_pss(child_pid)
-        if pss is None:
-            total += info[1]
-        else:
-            total += pss
-            pss_count += 1
-        count += 1
+    now = time.monotonic()
+    with _proc_stat_lock:
+        previous = _proc_stat_cache
+        current = {}
+        for entry in entries:
+            if not entry.isdigit():
+                continue
+            child_pid = int(entry)
+            cached = previous.get(child_pid)
+            info = None
+            fresh = False
+            if cached is not None and now - cached[2] < PROC_STAT_TTL:
+                info = (cached[0], cached[1])
+            else:
+                info = _proc_stat(child_pid)
+                fresh = True
+            if info is None:
+                continue
+            current[child_pid] = (
+                info[0],
+                info[1],
+                now if fresh else cached[2],
+            )
+            if info[0] != session_id:
+                continue
+            pss = _proc_pss(child_pid)
+            if pss is None:
+                rss_info = info if fresh else _proc_stat(child_pid)
+                rss = rss_info[1] if rss_info is not None else info[1]
+                total += rss
+            else:
+                total += pss
+                pss_count += 1
+            count += 1
+        _proc_stat_cache.clear()
+        _proc_stat_cache.update(current)
 
     if count == 0:
         pss = _proc_pss(pid)

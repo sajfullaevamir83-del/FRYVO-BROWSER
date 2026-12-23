@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 1.6.0** · [Русская версия](README.md)
+**Version 1.7.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -758,6 +758,9 @@ reachable from JavaScript — use `/f clear cookies` (all sites) or
   list; built-in rules can only be disabled entirely via `/fa off`.
 - Main-frame navigation is never blocked so you can always open a site
   manually.
+- URL match results are cached in a bounded LRU cache (512 entries): repeated
+  requests for the same URL do not re-parse it or re-scan the rules, while the
+  counter still counts every request. `/fa reload` clears the cache.
 - The blocked counter lives in daemon memory, resets on daemon restart and is
   not persisted.
 
@@ -996,7 +999,11 @@ The indicator appears in the prompt after the workspace name:
 processes in its session (shared pages counted once; RSS is used if
 `smaps_rollup` is unavailable). Color depends on the free system memory ratio:
 green, yellow below 20%, red below 10%. Values are cached for one second to
-avoid scanning `/proc` on every keypress. `/fi` also prints RAM and system
+avoid scanning `/proc` on every keypress. In addition, parsing
+`/proc/<pid>/stat` is cached per process for 5 seconds (the PID list from
+`/proc` is still read every time, so new processes are found immediately):
+a repeated snapshot reads stat only for the daemon and new PIDs while PSS of
+active session processes stays fresh. `/fi` also prints RAM and system
 memory. The indicator is enabled by default; `/f ram off` only hides it and
 does not affect browsing.
 
@@ -1300,6 +1307,9 @@ FRYVO is optimized for low memory usage:
   and config transactions re-read `config.json` under a lock.
 - **PSS indicator**: shared libraries are not double-counted in the combined
   memory of the daemon and `QtWebEngineProcess`.
+- **Fewer syscalls**: the RAM snapshot caches `/proc/<pid>/stat` parsing for
+  5 seconds, and the ad blocker caches URL match results in a 512-entry LRU
+  cache (cleared on `/fa reload`).
 
 ### Software and hardware rendering
 

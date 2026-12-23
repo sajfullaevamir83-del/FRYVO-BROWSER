@@ -23,6 +23,7 @@
 ~/.config/fryvo/adblock.txt: по одному домену или пути (/ads/) в строке.
 """
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -235,22 +236,43 @@ class AdBlockRules:
 class AdBlockController:
     """Потокобезопасное состояние блокировщика для сетевого потока Qt."""
 
-    def __init__(self, enabled=DEFAULT_ENABLED, path=None):
+    # Ограниченный LRU-кеш результатов matches(): страницы часто запрашивают
+    # один и тот же URL повторно, а кеш не растёт бесконечно.
+    MATCH_CACHE_SIZE = 512
+
+    def __init__(self, enabled=DEFAULT_ENABLED, path=None, cache_size=None):
         self._lock = threading.Lock()
         self._enabled = bool(enabled)
         self._blocked = 0
         self._rules = AdBlockRules(path)
+        self._cache_size = max(1, int(cache_size or self.MATCH_CACHE_SIZE))
+        self._match_cache = OrderedDict()
 
     def should_block(self, url):
+        cacheable = isinstance(url, str)
         with self._lock:
             if not self._enabled:
                 return False
             rules = self._rules
-        if not rules.matches(url):
-            return False
+            if cacheable:
+                cached = self._match_cache.get(url)
+                if cached is not None:
+                    self._match_cache.move_to_end(url)
+                    if cached:
+                        self._blocked += 1
+                    return cached
+        matched = bool(rules.matches(url))
         with self._lock:
-            self._blocked += 1
-        return True
+            if matched:
+                self._blocked += 1
+            # Если правила перечитали, пока шёл матчинг, не кешируем
+            # результат по старым правилам.
+            if cacheable and self._rules is rules:
+                self._match_cache[url] = matched
+                self._match_cache.move_to_end(url)
+                while len(self._match_cache) > self._cache_size:
+                    self._match_cache.popitem(last=False)
+        return matched
 
     def set_enabled(self, enabled):
         with self._lock:
@@ -269,6 +291,7 @@ class AdBlockController:
         rules = AdBlockRules(self._rules.path)
         with self._lock:
             self._rules = rules
+            self._match_cache.clear()
             return {
                 "enabled": self._enabled,
                 "blocked": self._blocked,

@@ -120,3 +120,59 @@ def test_memory_monitor_caches_and_indicator(monkeypatch):
 
     monitor.snapshot(force=True)
     assert calls == [123, 123]
+
+
+def test_proc_stat_cache_reads_only_own_and_new_pids(monkeypatch):
+    memory.reset_proc_cache()
+    fake_procs = {"100": (7, 1024), "101": (7, 2048), "102": (9, 4096)}
+    stat_calls = []
+    pss_calls = []
+
+    def fake_proc_stat(pid):
+        stat_calls.append(pid)
+        return fake_procs.get(str(pid))
+
+    def fake_proc_pss(pid):
+        pss_calls.append(pid)
+        return pid * 100
+
+    monkeypatch.setattr(memory, "_proc_stat", fake_proc_stat)
+    monkeypatch.setattr(memory, "_proc_pss", fake_proc_pss)
+    monkeypatch.setattr(
+        memory.os, "listdir", lambda path: ["100", "101", "102", "self"]
+    )
+
+    first = memory.browser_memory(100)
+    assert first == {
+        "running": True,
+        "used": 20100,
+        "metric": "pss",
+        "process_count": 2,
+    }
+    # 100 (own), 101, 102 и повторный 100 внутри цикла.
+    assert stat_calls.count(100) >= 1
+    assert 101 in stat_calls and 102 in stat_calls
+    assert sorted(pss_calls) == [100, 101]
+
+    stat_calls.clear()
+    pss_calls.clear()
+    second = memory.browser_memory(100)
+    assert second == first
+    # Второй снимок читает stat только для собственного pid: остальные
+    # session/rss взяты из кеша, PSS по-прежнему свежий.
+    assert stat_calls == [100]
+    assert sorted(pss_calls) == [100, 101]
+
+    # Новый процесс в /proc обнаруживается сразу.
+    stat_calls.clear()
+    fake_procs["103"] = (7, 4096)
+    monkeypatch.setattr(
+        memory.os,
+        "listdir",
+        lambda path: ["100", "101", "102", "103", "self"],
+    )
+    third = memory.browser_memory(100)
+    assert third["process_count"] == 3
+    assert 103 in stat_calls
+    assert 102 not in stat_calls
+    assert 103 in pss_calls

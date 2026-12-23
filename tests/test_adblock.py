@@ -102,3 +102,83 @@ def test_enabled_from_config():
     assert enabled_from_config(FakeConfig({})) is True
     assert enabled_from_config(FakeConfig({"adblock": False})) is False
     assert enabled_from_config(FakeConfig({"adblock": "no"})) is True
+
+
+def test_controller_caches_match_results_and_counts_each_request(tmp_path):
+    rules_path = tmp_path / "adblock.txt"
+    controller = AdBlockController(enabled=True, path=rules_path)
+    calls = []
+
+    class CountingRules:
+        path = rules_path
+
+        def matches(self, url):
+            calls.append(url)
+            return "ads" in url
+
+        def rule_count(self):
+            return 1
+
+    controller._rules = CountingRules()
+    for _ in range(10):
+        assert controller.should_block("https://example.com/ads/1") is True
+    for _ in range(5):
+        assert controller.should_block("https://example.com/page") is False
+    # Результат матчинга вычислен один раз на URL, счётчик блокировок
+    # по-прежнему учитывает каждый заблокированный запрос.
+    assert calls == [
+        "https://example.com/ads/1",
+        "https://example.com/page",
+    ]
+    assert controller.status()["blocked"] == 10
+
+
+def test_controller_match_cache_is_bounded_lru(tmp_path):
+    controller = AdBlockController(
+        enabled=True, path=tmp_path / "adblock.txt", cache_size=3
+    )
+    calls = []
+
+    class CountingRules:
+        path = tmp_path / "adblock.txt"
+
+        def matches(self, url):
+            calls.append(url)
+            return False
+
+    controller._rules = CountingRules()
+    for index in range(5):
+        controller.should_block(f"https://example.com/{index}")
+    assert len(controller._match_cache) == 3
+    assert list(controller._match_cache) == [
+        "https://example.com/2",
+        "https://example.com/3",
+        "https://example.com/4",
+    ]
+    # Повторное обращение к 2 обновляет LRU-порядок и не вызывает rules.
+    calls.clear()
+    controller.should_block("https://example.com/2")
+    assert calls == []
+    assert list(controller._match_cache)[-1] == "https://example.com/2"
+    # Элемент 3 был самым старым и после добавления 5 вытеснен.
+    controller.should_block("https://example.com/5")
+    assert len(controller._match_cache) == 3
+    assert "https://example.com/3" not in controller._match_cache
+    calls.clear()
+    controller.should_block("https://example.com/3")
+    assert calls == ["https://example.com/3"]
+
+
+def test_controller_reload_clears_match_cache(tmp_path):
+    path = tmp_path / "adblock.txt"
+    path.write_text("", encoding="utf-8")
+    controller = AdBlockController(enabled=True, path=path, cache_size=4)
+    url = "https://later-ads.example/x"
+    assert controller.should_block(url) is False
+    assert url in controller._match_cache
+
+    path.write_text("later-ads.example\n", encoding="utf-8")
+    controller.reload_rules()
+    assert controller._match_cache == {}
+    assert controller.should_block(url) is True
+    assert controller.status()["blocked"] == 1
