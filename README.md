@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Версия 0.5.0-beta** · [English version](README.en.md)
+**Версия 1.0.0** · [English version](README.en.md)
 
 Терминальный браузер: страницы открываются в настоящем окне на QtWebEngine
 (Chromium), а управление идёт командами из терминала — в стиле vim
@@ -470,7 +470,7 @@ fryvo
    /fwl
    ```
 
-   `/fv` покажет версию (`FRYVO Browser v0.5.0-beta`), `/fg example.com`
+   `/fv` покажет версию (`FRYVO Browser v1.0.0`), `/fg example.com`
    откроет окно браузера, `/fi` покажет состояние активного пространства,
    `/fwl` — список пространств.
 

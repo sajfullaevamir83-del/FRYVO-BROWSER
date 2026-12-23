@@ -399,7 +399,6 @@ def _write_workspace_state(state):
     tmp = path.with_name(path.name + ".tmp")
     try:
         ensure_private_dir(os.path.dirname(path))
-        ensure_private_dir(path)
         # Файл содержит последние URL и заголовки - только для владельца.
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         harden_fd(fd, 0o600)

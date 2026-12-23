@@ -258,6 +258,34 @@ def test_zoom_and_mute_save_workspace_state(monkeypatch):
     assert saved == []
 
 
+def test_workspace_state_written_as_private_file(monkeypatch, tmp_path):
+    """Состояние воркспейсов пишется файлом 0600 в каталоге 0700."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    path = tmp_path / "state" / "fryvo" / "workspaces.json"
+    monkeypatch.setattr(bm, "workspaces_state_path", lambda: path)
+
+    bm._write_workspace_state(
+        {
+            "main": {
+                "url": "https://example.com",
+                "title": "Example",
+                "zoom": 125,
+                "muted": True,
+            }
+        }
+    )
+
+    assert path.is_file()
+    assert not path.is_dir()
+    assert (path.stat().st_mode & 0o777) == 0o600
+    assert (path.parent.stat().st_mode & 0o777) == 0o700
+    loaded = bm._load_workspace_state()
+    assert loaded["main"]["zoom"] == 125
+    assert loaded["main"]["muted"] is True
+
+
 def test_ipc_mute_dispatch_validation(monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from fryvo import browser_manager as bm

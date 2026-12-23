@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 0.5.0-beta** · [Русская версия](README.md)
+**Version 1.0.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -410,7 +410,7 @@ fryvo
    /fwl
    ```
 
-   `/fv` prints the version (`FRYVO Browser v0.5.0-beta`), `/fg example.com`
+   `/fv` prints the version (`FRYVO Browser v1.0.0`), `/fg example.com`
    opens the browser window, `/fi` shows the active workspace status, and
    `/fwl` lists workspaces.
 
