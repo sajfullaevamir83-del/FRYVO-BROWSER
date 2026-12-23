@@ -39,3 +39,15 @@ def test_unknown_gpu_values_keep_software_mode():
     for value in ("", "0", "false", "no", "auto"):
         assert render.gpu_enabled({"FRYVO_GPU": value}) is False
         assert "--disable-gpu" in render.chromium_flags({"FRYVO_GPU": value})
+
+
+def test_privacy_flags_are_present_and_lightweight():
+    for env in ({}, {"FRYVO_GPU": "1"}):
+        flags = render.chromium_flags(env)
+        assert "--no-pings" in flags
+        assert "--disable-domain-reliability" in flags
+        assert "--disable-client-side-phishing-detection" in flags
+        assert "--disable-breakpad" in flags
+        assert "--force-webrtc-ip-handling-policy=default_public_interface_only" in flags
+        assert "Topics" in flags and "Fledge" in flags and "BrowsingTopics" in flags
+        assert "--renderer-process-limit=1" in flags

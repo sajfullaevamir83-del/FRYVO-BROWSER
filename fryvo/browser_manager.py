@@ -19,9 +19,11 @@ import os
 import re
 import json
 import math
+import shutil
 import threading
 import logging
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from PyQt6.QtWidgets import QApplication, QMainWindow
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebEngineCore import (
@@ -38,6 +40,7 @@ from fryvo.core.history_manager import HistoryManager
 from fryvo.core.downloads import DownloadManager
 from fryvo.core.adblock import AdBlockController, enabled_from_config
 from fryvo.core.config import ConfigStore
+from fryvo.core import privacy
 from fryvo.core.url_detect import normalize_url
 from PyQt6.QtCore import (
     QUrl,
@@ -52,6 +55,9 @@ from fryvo.core.ipc import start_ipc_server
 from fryvo.core.lock import FileLock, LockHeldError
 from fryvo.core.paths import (
     browser_profile_dir,
+    ensure_private_dir,
+    harden_fd,
+    harden_file,
     legacy_session_dir,
     daemon_log_path,
     daemon_lock_path,
@@ -61,20 +67,31 @@ from fryvo.core.paths import (
 log = logging.getLogger("fryvo.daemon")
 
 
+class _PrivateRotatingFileHandler(RotatingFileHandler):
+    """RotatingFileHandler, который держит 0600 и после каждой ротации.
+
+    Штатный обработчик создаёт новый файл через open() с правами по
+    umask (обычно 0644), поэтому после первого rollover лог становился
+    читаемым другими пользователями.
+    """
+
+    def _open(self):
+        stream = super()._open()
+        harden_file(self.baseFilename, 0o600)
+        return stream
+
+
 def setup_logging():
     """Лог демона в файл: stdout/stderr уходят в DEVNULL при запуске из CLI,
     поэтому без файла падения QtWebEngine и ошибки IPC остаются невидимыми."""
     path = daemon_log_path()
     try:
-        os.makedirs(path.parent, exist_ok=True, mode=0o700)
+        ensure_private_dir(path.parent)
         # Лог не растёт бесконечно: 3 файла по 1 МиБ.
-        handler = RotatingFileHandler(
+        handler = _PrivateRotatingFileHandler(
             path, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
         )
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+        harden_file(path, 0o600)
     except OSError:
         handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
@@ -99,10 +116,12 @@ QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
 _shared_profile = None
 
-# Блокировщик рекламы: один контроллер на все профили. Включённость
-# подтягивается из config.json в main(); по умолчанию реклама блокируется.
+# Блокировщик рекламы: контроллер один, перехватчиков два (обычный и
+# приватный) - разный Referer. Включённость подтягивается из config.json
+# в main(); по умолчанию реклама блокируется.
 adblock = AdBlockController()
 _adblock_interceptor = None
+_private_adblock_interceptor = None
 
 # Профили приватных пространств. Держим ссылки, пока жива страница:
 # в Qt профиль нельзя удалять раньше страницы.
@@ -110,13 +129,37 @@ _private_profiles = set()
 
 
 class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
-    """Перехватчик запросов QtWebEngine: block() для рекламы и трекеров."""
+    """Перехватчик запросов QtWebEngine: block() для рекламы и трекеров,
+    плюс лёгкие заголовки приватности (DNT, Sec-GPC, Referer)."""
+
+    def __init__(self, private=False):
+        super().__init__()
+        self.private = bool(private)
 
     def interceptRequest(self, info):
         try:
+            resource_type = info.resourceType()
+            # Hyperlink auditing (a ping) - чистый трекинг кликов.
+            ping = getattr(
+                QWebEngineUrlRequestInfo.ResourceType, "ResourceTypePing", None
+            )
+            if ping is not None and resource_type == ping:
+                info.block(True)
+                return
+            try:
+                target = info.requestUrl().toString()
+                first_party = info.firstPartyUrl().toString()
+                for name, value in privacy.privacy_headers(
+                    first_party, target, private=self.private
+                ).items():
+                    info.setHttpHeader(name.encode("ascii"), value.encode("ascii"))
+            except Exception:
+                # Старый Qt без setHttpHeader или кривой URL - не роняем
+                # запрос, просто пропускаем заголовки приватности.
+                pass
             # Не блокируем сам переход по адресу: пользователь должен
             # иметь возможность открыть сайт, даже если он в списке.
-            if info.resourceType() == QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame:
+            if resource_type == QWebEngineUrlRequestInfo.ResourceType.ResourceTypeMainFrame:
                 return
             if adblock.should_block(info.requestUrl().toString()):
                 info.block(True)
@@ -125,12 +168,32 @@ class AdBlockInterceptor(QWebEngineUrlRequestInterceptor):
             log.exception("Ad block interceptor failed")
 
 
-def _install_adblock(profile):
-    """Повесить общий перехватчик на профиль (общий или приватный)."""
-    global _adblock_interceptor
-    if _adblock_interceptor is None:
-        _adblock_interceptor = AdBlockInterceptor()
-    profile.setUrlRequestInterceptor(_adblock_interceptor)
+def _install_cookie_privacy(profile):
+    """Блокировать сторонние cookies (без новых процессов и памяти)."""
+    get_store = getattr(profile, "cookieStore", None)
+    if get_store is None:
+        return
+    try:
+        store = get_store()
+        if store is not None:
+            store.setCookieFilter(privacy.allow_cookie_request)
+    except Exception:
+        log.exception("Failed to install cookie privacy filter")
+
+
+def _install_adblock(profile, private=False):
+    """Повесить перехватчик и cookie-фильтр на профиль (общий или приватный)."""
+    global _adblock_interceptor, _private_adblock_interceptor
+    if private:
+        if _private_adblock_interceptor is None:
+            _private_adblock_interceptor = AdBlockInterceptor(private=True)
+        interceptor = _private_adblock_interceptor
+    else:
+        if _adblock_interceptor is None:
+            _adblock_interceptor = AdBlockInterceptor()
+        interceptor = _adblock_interceptor
+    profile.setUrlRequestInterceptor(interceptor)
+    _install_cookie_privacy(profile)
 
 
 def _release_private_profile(profile):
@@ -235,8 +298,8 @@ def _on_download_requested(download, record=True):
                 download.url().toString(),
             )
         else:
-            # Приватное пространство: URL не должен оседать в daemon.log.
-            log.info("Download started: %s", target)
+            # Приватное окно: ни URL, ни имя файла не должны оседать в логе.
+            log.info("Private download started")
         if record:
             # Список скачанных файлов (/FDL) ведётся отдельно от лога.
             _record_download(download.url().toString(), target)
@@ -267,20 +330,29 @@ def _attach_profile_handlers(profile, record_downloads=True):
 
 
 def _configure_page_settings(settings):
-    """Отключаем ресурсоёмкие возможности, которые не нужны для работы."""
+    """Отключаем ресурсоёмкие и трекинговые возможности."""
     attrs = QWebEngineSettings.WebAttribute
-    for name in (
+    # True - отключаем, False - включаем.
+    disabled = (
         "Accelerated2dCanvasEnabled",
         "WebGLEnabled",
         "DnsPrefetchEnabled",
         "HyperlinkAuditingEnabled",
-    ):
+    )
+    for name in disabled:
         attr = getattr(attrs, name, None)
         if attr is not None:
             try:
                 settings.setAttribute(attr, False)
             except (RuntimeError, TypeError):
                 pass
+    # WebRTC не должен раскрывать локальные IP-адреса (mDNS/STUN).
+    webrtc = getattr(attrs, "WebRTCPublicInterfacesOnly", None)
+    if webrtc is not None:
+        try:
+            settings.setAttribute(webrtc, True)
+        except (RuntimeError, TypeError):
+            pass
 
 
 # ---------- состояние воркспейсов (URL и заголовок) ----------
@@ -326,9 +398,11 @@ def _write_workspace_state(state):
     path = workspaces_state_path()
     tmp = path.with_name(path.name + ".tmp")
     try:
-        os.makedirs(path.parent, exist_ok=True, mode=0o700)
+        ensure_private_dir(os.path.dirname(path))
+        ensure_private_dir(path)
         # Файл содержит последние URL и заголовки - только для владельца.
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        harden_fd(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False, indent=2)
         os.replace(tmp, path)
@@ -417,12 +491,12 @@ def get_shared_profile():
     # пространства main становятся логинами общего профиля.
     legacy = str(legacy_session_dir("main"))
     if not os.path.exists(path) and os.path.isdir(legacy):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        ensure_private_dir(os.path.dirname(path))
         try:
             os.rename(legacy, path)
         except OSError:
             pass
-    os.makedirs(path, exist_ok=True)
+    ensure_private_dir(path)
 
     # Родитель - QApplication, чтобы профиль жил дольше любого окна
     # (в Qt страницы должны удаляться раньше своего профиля).
@@ -513,10 +587,24 @@ class SessionWindow(QMainWindow):
             # (логины) тут не используется; язык страниц применяется.
             self.profile = QWebEngineProfile()
             _private_profiles.add(self.profile)
+            # Явно только память: никаких persistent cookies/дискового кеша,
+            # даже если Qt когда-нибудь изменит поведение off-the-record.
+            try:
+                self.profile.setPersistentCookiesPolicy(
+                    QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies
+                )
+                self.profile.setHttpCacheType(
+                    QWebEngineProfile.HttpCacheType.MemoryHttpCache
+                )
+                self.profile.setPersistentPermissionsPolicy(
+                    QWebEngineProfile.PersistentPermissionsPolicy.StoreInMemory
+                )
+            except (RuntimeError, AttributeError):
+                pass
             # Приватное пространство не оставляет следов: скачанный файл
             # сохраняется в папку загрузок, но в общий /FDL не пишется.
             _attach_profile_handlers(self.profile, record_downloads=False)
-            _install_adblock(self.profile)
+            _install_adblock(self.profile, private=True)
             lang_header = ProfileStore().accept_language()
             if lang_header:
                 self.profile.setHttpAcceptLanguage(lang_header)
@@ -657,12 +745,19 @@ class SessionWindow(QMainWindow):
             # Штатное завершение процесса при выходе - не ошибка страницы.
             return
         self.last_error = self.current_url()
-        log.error(
-            "Renderer terminated for %s: %s (code %s)",
-            self.name,
-            status,
-            exit_code,
-        )
+        if self.private:
+            log.error(
+                "Renderer terminated in private workspace (%s, code %s)",
+                status,
+                exit_code,
+            )
+        else:
+            log.error(
+                "Renderer terminated for %s: %s (code %s)",
+                self.name,
+                status,
+                exit_code,
+            )
 
     def _on_load_finished(self, ok):
         skip = self._skip_record or self._traversal_pending
@@ -673,7 +768,7 @@ class SessionWindow(QMainWindow):
         else:
             self.last_error = self.current_url()
             if self.private:
-                log.warning("Load failed in private workspace %s", self.name)
+                log.warning("Load failed in private workspace")
             else:
                 log.warning("Load failed: %s", self.last_error)
         if self.private:
@@ -859,6 +954,19 @@ class SessionWindow(QMainWindow):
         # Любое скрытие (крестик, минимизация, /f exit) усыпляет страницу.
         QTimer.singleShot(0, self._discard_page)
 
+    def _wipe_private_profile(self):
+        """Явно стереть cookies/кеш/visited links перед удалением профиля."""
+        for call in (
+            lambda: self.profile.cookieStore().deleteAllCookies(),
+            lambda: self.profile.cookieStore().deleteSessionCookies(),
+            self.profile.clearHttpCache,
+            self.profile.clearAllVisitedLinks,
+        ):
+            try:
+                call()
+            except (RuntimeError, AttributeError):
+                pass
+
     def closeEvent(self, event):
         if self.private:
             # Приватное пространство эфемерно: закрытие окна стирает его
@@ -866,9 +974,10 @@ class SessionWindow(QMainWindow):
             # следующее открытие создаст чистый приватный профиль.
             event.accept()
             windows.pop(self.name, None)
+            self._wipe_private_profile()
             self.page.deleteLater()
             self.deleteLater()
-            log.info("Private workspace %s closed and wiped", self.name)
+            log.info("Private workspace closed and wiped")
             return
         # Обычное окно не уничтожаем: workspace остаётся и спит.
         event.ignore()
@@ -1175,11 +1284,41 @@ def handle_ipc_main_thread(request):
         _apply_language(header)
         return {"status": "ok"}
     elif action == "clear_logins":
-        # Выход из всех аккаунтов: куки и кеш общего профиля
+        # Выход из всех аккаунтов: куки, кеш, visited links и локальные
+        # хранилища сайтов (localStorage/IndexedDB/Service Worker).
         profile = get_shared_profile()
-        profile.cookieStore().deleteAllCookies()
+        try:
+            profile.cookieStore().deleteAllCookies()
+            profile.cookieStore().deleteSessionCookies()
+        except (RuntimeError, AttributeError):
+            pass
         profile.clearHttpCache()
         profile.clearAllVisitedLinks()
+        storage_root = Path(browser_profile_dir())
+        for name in (
+            "Local Storage",
+            "Session Storage",
+            "IndexedDB",
+            "Service Worker",
+            "databases",
+            "WebStorage",
+            "Shared Dictionary",
+            "File System",
+        ):
+            try:
+                shutil.rmtree(storage_root / name, ignore_errors=True)
+            except OSError:
+                pass
+        # Заодно чистим localStorage/sessionStorage в уже открытых страницах.
+        for win in list(windows.values()):
+            if getattr(win, "private", False):
+                continue
+            try:
+                win.page.runJavaScript(
+                    "try{localStorage.clear();sessionStorage.clear();}catch(e){}"
+                )
+            except Exception:
+                pass
         return {"status": "ok"}
     elif action == "exit":
         log.info("Exit requested, closing %d window(s)", len(windows))
@@ -1215,10 +1354,16 @@ class IPCBridge(QObject):
         self._request_ready.connect(self._on_request, Qt.ConnectionType.QueuedConnection)
 
     def _on_request(self, job):
+        request = job.get("request")
+        action = request.get("action") if isinstance(request, dict) else None
+        session = request.get("session") if isinstance(request, dict) else None
         try:
             job["result"] = handle_ipc_main_thread(job["request"])
         except Exception as e:
-            log.exception("IPC request failed: %r", job.get("request"))
+            # Не логируем целиком request: в нём могут быть личные данные.
+            log.exception(
+                "IPC request failed (action=%s session=%s)", action, session
+            )
             job["result"] = {"status": "error", "msg": str(e)}
         finally:
             job["event"].set()

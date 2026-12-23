@@ -24,13 +24,19 @@
 """
 import os
 
-# Минимум лишнего расхода ОЗУ: один renderer на все workspace, без
-# фоновых сервисов, с ограничением JS-кучи.
+# Минимум лишнего расхода ОЗУ и телеметрии: один renderer на все workspace,
+# без фоновых сервисов и рекламных/трекинговых подсистем Privacy Sandbox,
+# с ограничением JS-кучи.
 COMMON_FLAGS = (
     "--renderer-process-limit=1 --process-per-site "
-    "--disable-features=SitePerProcess,Translate,MediaRouter,OptimizationHints "
+    "--disable-features=SitePerProcess,Translate,MediaRouter,OptimizationHints,"
+    "InterestCohort,Topics,Fledge,BrowsingTopics,AttributionReporting,"
+    "PrivacySandboxSettings4,PrivateAggregationApi,NetworkTimeServiceQuerying "
     "--disable-background-networking --disable-component-update --disable-sync "
     "--disable-default-apps --disable-extensions "
+    "--disable-domain-reliability --disable-client-side-phishing-detection "
+    "--disable-breakpad --no-pings "
+    "--force-webrtc-ip-handling-policy=default_public_interface_only "
     "--js-flags=--max-old-space-size=256"
 )
 

@@ -561,3 +561,127 @@ def test_discard_page_after_window_deleted_is_safe():
 
     # Таймер скрытия мог сработать после deleteLater() - не должен падать.
     assert bm.SessionWindow._discard_page(DeletedWin()) is None
+
+
+def test_interceptor_sets_privacy_headers_and_blocks_pings(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeUrl:
+        def __init__(self, value):
+            self.value = value
+
+        def toString(self):
+            return self.value
+
+    class FakeInfo:
+        def __init__(self, resource_type, target, first_party):
+            self._type = resource_type
+            self._target = FakeUrl(target)
+            self._first = FakeUrl(first_party)
+            self.headers = {}
+            self.blocked = False
+
+        def resourceType(self):
+            return self._type
+
+        def requestUrl(self):
+            return self._target
+
+        def firstPartyUrl(self):
+            return self._first
+
+        def setHttpHeader(self, name, value):
+            self.headers[name.decode()] = value.decode()
+
+        def block(self, flag):
+            self.blocked = flag
+
+    types = bm.QWebEngineUrlRequestInfo.ResourceType
+    info = FakeInfo(
+        types.ResourceTypeXhr,
+        "https://cdn.example/app.js",
+        "https://site.example/page?token=secret",
+    )
+    bm.AdBlockInterceptor().interceptRequest(info)
+    assert info.headers["DNT"] == "1"
+    assert info.headers["Sec-GPC"] == "1"
+    assert info.headers["Referer"] == "https://site.example/"
+    assert info.blocked is False
+
+    private_info = FakeInfo(
+        types.ResourceTypeXhr,
+        "https://cdn.example/app.js",
+        "https://site.example/page",
+    )
+    bm.AdBlockInterceptor(private=True).interceptRequest(private_info)
+    assert private_info.headers["Referer"] == ""
+
+    ping = FakeInfo(
+        types.ResourceTypePing,
+        "https://tracker.example/ping",
+        "https://site.example/page",
+    )
+    bm.AdBlockInterceptor().interceptRequest(ping)
+    assert ping.blocked is True
+
+
+def test_install_adblock_blocks_third_party_cookies_and_separates_private(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeStore:
+        def __init__(self):
+            self.cookie_filter = None
+
+        def setCookieFilter(self, callback):
+            self.cookie_filter = callback
+
+    class FakeProfile:
+        def __init__(self):
+            self.interceptor = None
+            self.store = FakeStore()
+
+        def setUrlRequestInterceptor(self, value):
+            self.interceptor = value
+
+        def cookieStore(self):
+            return self.store
+
+    monkeypatch.setattr(bm, "_adblock_interceptor", None)
+    monkeypatch.setattr(bm, "_private_adblock_interceptor", None)
+    shared, private = FakeProfile(), FakeProfile()
+    bm._install_adblock(shared)
+    bm._install_adblock(private, private=True)
+    assert isinstance(shared.interceptor, bm.AdBlockInterceptor)
+    assert shared.interceptor is not private.interceptor
+    assert shared.interceptor.private is False
+    assert private.interceptor.private is True
+    assert shared.store.cookie_filter is not None
+    assert shared.store.cookie_filter is private.store.cookie_filter
+
+
+def test_log_rotation_keeps_private_permissions(tmp_path):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+    import logging
+
+    log = tmp_path / "daemon.log"
+    handler = bm._PrivateRotatingFileHandler(
+        log, maxBytes=50, backupCount=2, encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger = logging.getLogger("fryvo-test-rotation")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    logger.addHandler(handler)
+    try:
+        for i in range(20):
+            logger.info("line %d with padding to force rotation", i)
+        assert (os.stat(log).st_mode & 0o777) == 0o600
+        backup = tmp_path / "daemon.log.1"
+        if backup.exists():
+            assert (os.stat(backup).st_mode & 0o777) == 0o600
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
