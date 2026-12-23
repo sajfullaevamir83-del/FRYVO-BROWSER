@@ -930,3 +930,76 @@ def test_huge_numeric_arguments_do_not_crash_parser(parser):
         term.lines.clear()
         p.parse(cmd)
         assert term.output(), cmd
+
+
+def test_lowram_command_sets_config_and_reports_status(parser, monkeypatch):
+    p, term = parser
+    monkeypatch.delenv("FRYVO_LOW_RAM", raising=False)
+    monkeypatch.setattr(
+        "fryvo.core.lowram.memory.system_memory",
+        lambda: {"system_total": 8 * 1024**3, "system_available": 4 * 1024**3},
+    )
+    p.cmd_lowram("on")
+    assert p.config.data["low_ram"] is True
+    assert "configured: on" in term.output()
+    assert "effective now: on" in term.output()
+
+    term.lines.clear()
+    p.cmd_lowram("off")
+    assert p.config.data["low_ram"] is False
+    term.lines.clear()
+    p.cmd_lowram("auto")
+    assert p.config.data["low_ram"] == "auto"
+
+    term.lines.clear()
+    p.cmd_lowram("status")
+    assert "Low-RAM mode:" in term.output()
+    assert "auto <=" in term.output()
+
+    term.lines.clear()
+    p.cmd_lowram("bogus")
+    assert "Usage" in term.output()
+
+
+def test_status_and_ram_show_low_ram_line(parser, monkeypatch):
+    p, term = parser
+    class FakeMemory:
+        def snapshot(self, force=False):
+            return {"running": True, "used": 1024, "process_count": 1}
+
+    p.memory = FakeMemory()
+    p.cmd_ram("status")
+    assert "Low-RAM mode:" in term.output()
+
+    term.lines.clear()
+    p.cmd_status()
+    assert "Low-RAM:" in term.output()
+
+
+def test_play_command_launches_external_player(parser, monkeypatch):
+    p, term = parser
+    calls = []
+    from fryvo.core import player
+
+    monkeypatch.setattr(
+        player, "launch", lambda url, quality: calls.append((url, quality))
+    )
+    p.parse("/f play 720 youtube.com/watch?v=abc")
+    assert calls == [("http://youtube.com/watch?v=abc", "720")]
+    assert "Playing in mpv (720p)" in term.output()
+
+    term.lines.clear()
+    p.cmd_play("not a url")
+    assert "Usage: /F PLAY" in term.output()
+
+
+def test_play_command_reports_missing_tools(parser, monkeypatch):
+    p, term = parser
+    from fryvo.core import player
+
+    def boom(url, quality):
+        raise player.PlayerError("Missing mpv, yt-dlp")
+
+    monkeypatch.setattr(player, "launch", boom)
+    p.cmd_play("https://youtu.be/abc")
+    assert "Player Error: Missing mpv, yt-dlp" in term.output()

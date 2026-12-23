@@ -69,6 +69,10 @@ def test_groups_short_and_long_forms():
 
 def test_full_words():
     assert parse("/f help") == [["help"]]
+    assert parse("/f lowram on") == [["lowram", "on"]]
+    assert parse("/f play 480 https://youtu.be/x") == [
+        ["play", "480", "https://youtu.be/x"]
+    ]
     assert parse("/f help extra") == [["help", "extra"]]
     assert parse("/F GO example.com") == [["GO", "example.com"]]
     assert parse("/fryvo workspace list") == [["workspace", "list"]]

@@ -335,3 +335,11 @@ def test_adblock_and_ram_argument_completion():
     assert texts(complete("/fram ", 6, CTX)) == ["on", "off", "status"]
     assert texts(complete("/f ram s", 9, CTX)) == ["status"]
     assert complete("/f ram off ", 11, CTX) == []
+
+
+def test_lowram_and_play_completion():
+    assert "/flowram" in texts(complete("/flow", 5, CTX))
+    assert set(texts(complete("/f lowram ", 11, CTX))) == {
+        "on", "off", "auto", "status"
+    }
+    assert "/fplay" in texts(complete("/fp", 3, CTX))

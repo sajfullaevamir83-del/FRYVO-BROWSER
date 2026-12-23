@@ -29,6 +29,12 @@ from fryvo.core.adblock import (
     user_rules_path,
 )
 from fryvo.core.memory import MemoryMonitor, format_bytes
+from fryvo.core.lowram import (
+    LOW_RAM_THRESHOLD_BYTES,
+    configured_mode,
+    low_ram_enabled,
+    mode_label,
+)
 from fryvo.core.cmdparse import parse as parse_vim, ParseError
 from fryvo.core.profile import ProfileStore
 from fryvo.core.url_detect import looks_like_url, normalize_url
@@ -43,7 +49,7 @@ from fryvo.core.vault import (
     copy_to_clipboard,
     generate_password,
 )
-from fryvo.core import colors
+from fryvo.core import colors, player
 
 
 class CommandParser:
@@ -369,6 +375,10 @@ class CommandParser:
             self.cmd_adblock(sub_args)
         elif cmd_full in ("RAM", "MEMORY"):
             self.cmd_ram(sub_args)
+        elif cmd_full == "LOWRAM":
+            self.cmd_lowram(sub_args)
+        elif cmd_full == "PLAY":
+            self.cmd_play(sub_args)
         elif cmd_full == "STATUS":
             self.cmd_status()
         elif cmd_full == "HELP":
@@ -1021,7 +1031,56 @@ class CommandParser:
         lines.append(
             f"Prompt indicator: {'on' if self._ram_indicator_enabled() else 'off'}"
         )
+        lines.append(self._low_ram_line())
         self.term.print("\n".join(lines))
+
+    def _low_ram_line(self):
+        mode = configured_mode(self.config)
+        active = low_ram_enabled(self.config)
+        threshold = format_bytes(LOW_RAM_THRESHOLD_BYTES)
+        return (
+            f"Low-RAM mode: {'on' if active else 'off'} "
+            f"(configured: {mode_label(mode)}, auto <= {threshold})"
+        )
+
+    def cmd_play(self, args):
+        try:
+            url, quality = player.parse_request(args)
+        except ValueError as exc:
+            return self.term.print(str(exc))
+        try:
+            player.launch(url, quality)
+        except player.PlayerError as exc:
+            return self.term.print(f"Player Error: {exc}")
+        label = "audio only" if quality == "audio" else f"{quality}p"
+        self.term.print(
+            f"Playing in mpv ({label}) in the background. "
+            "The browser workspace is untouched."
+        )
+
+    def cmd_lowram(self, args):
+        arg = (args or "").strip().lower()
+        if arg in ("", "status"):
+            self.term.print(self._low_ram_line())
+            self.term.print(
+                "Low-RAM mode unloads hidden workspace pages completely and "
+                "tightens Chromium memory limits.\n"
+                "Change: /f lowram on|off|auto (restart the daemon: /f exit, "
+                "then open a page)."
+            )
+            return
+        if arg not in ("on", "off", "auto"):
+            return self.term.print("Usage: /F LOWRAM [ON|OFF|AUTO|STATUS]")
+        if self.config is not None:
+            value = True if arg == "on" else False if arg == "off" else "auto"
+            with self.config.transaction():
+                self.config.data["low_ram"] = value
+        active = low_ram_enabled(self.config)
+        self.term.print(
+            f"Low-RAM mode configured: {arg} "
+            f"(effective now: {'on' if active else 'off'}).\n"
+            "Restart the daemon to apply: /f exit, then open a page."
+        )
 
     def cmd_status(self):
         active = self.sm.active_session
@@ -1076,6 +1135,7 @@ class CommandParser:
                 f"\n  System:    {format_bytes(mem.get('system_available'))} free "
                 f"of {format_bytes(mem.get('system_total'))}"
             )
+        text += f"\n  Low-RAM:   {'on' if low_ram_enabled(self.config) else 'off'}"
         adblock_info = res.get("adblock") if res.get("status") == "ok" else None
         if isinstance(adblock_info, dict):
             text += (
@@ -1126,6 +1186,13 @@ NAVIGATION
   Only successful loads are written to history; Back/Forward do not create
   duplicates. A hidden workspace page is discarded from RAM and restored
   when shown again.
+
+MEDIA (LIGHTWEIGHT YOUTUBE)
+  /f play[p] [audio|480|720|1080] <url>  play a URL in external mpv
+  How it works: starts mpv (with yt-dlp) in its own background process;
+  default is 480p H.264/AVC, which uses far less RAM than a Chromium
+  YouTube tab and does not touch browser workspaces. Requires mpv and
+  yt-dlp (e.g. sudo apt install mpv yt-dlp). audio plays sound only.
 
 SEARCH MODE
   /f search[s] without a query switches the prompt to
@@ -1274,12 +1341,20 @@ AD BLOCKING
 MEMORY
   /f ram [on|off|status]   show FRYVO/system RAM or toggle the prompt
                            indicator (also /f memory)
+  /f lowram [on|off|auto|status]  low-RAM mode for weak machines (1 GB)
   How it works: the indicator after the workspace name, e.g.
   fryvo[main] RAM 312M>, sums PSS of the daemon and its QtWebEngineProcess
   children from /proc (shared pages are counted once; RSS is the fallback
   if smaps_rollup is unavailable); the color reflects free system memory
   (green, yellow below 20%, red below 10%). /f status shows the same
   details. Values are cached for one second.
+  Low-RAM mode turns on automatically on machines with <= 1.5 GB RAM
+  (config.json "low_ram": auto/true/false, env FRYVO_LOW_RAM overrides).
+  It limits the JS heap to 96 MB, shrinks disk/media caches, disables
+  bfcache/prefetch/spare renderer, fully destroys the page of a hidden
+  workspace after 2 seconds (renderer process exits; URL/zoom/mute are
+  restored on wake) and runs a memory watchdog that unloads sleeping
+  workspaces when free RAM drops below 10%. Restart the daemon to apply.
 
 SYSTEM
   /f status[i]     workspace, title, URL, engine, zoom, audio, window state,

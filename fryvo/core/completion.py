@@ -50,6 +50,8 @@ _FULL_KINDS.update({
     "mute": "opt",
     "ram": "opt",
     "memory": "opt",
+    "lowram": "opt",
+    "play": "arg",
     "vault": "opt",
 })
 
@@ -346,6 +348,17 @@ def _complete_argument(name, sub, token, ctx):
                 ("on", "show RAM indicator in prompt"),
                 ("off", "hide RAM indicator"),
                 ("status", "show FRYVO and system RAM"),
+            ],
+            token,
+        )
+
+    if name == "lowram" and sub is None:
+        return _filter_candidates(
+            [
+                ("on", "force low-RAM mode"),
+                ("off", "disable low-RAM mode"),
+                ("auto", "enable automatically on <= 1.5 GB RAM"),
+                ("status", "show low-RAM mode"),
             ],
             token,
         )
