@@ -105,3 +105,20 @@ def test_transaction_does_not_save_on_exception(tmp_path):
     except RuntimeError:
         pass
     assert ConfigStore(str(path)).data == {}
+
+
+def test_existing_tmp_and_dir_permissions_are_hardened(tmp_path):
+    """Старый .tmp с 0644 и каталог 0755 не должны ослаблять приватность."""
+    folder = tmp_path / "cfg"
+    folder.mkdir()
+    os.chmod(folder, 0o755)
+    tmp = folder / "config.json.tmp"
+    tmp.write_text("{}", encoding="utf-8")
+    os.chmod(tmp, 0o644)
+
+    store = ConfigStore(str(folder / "config.json"))
+    store.data["x"] = 1
+    store.save()
+
+    assert (os.stat(folder).st_mode & 0o777) == 0o700
+    assert (os.stat(folder / "config.json").st_mode & 0o777) == 0o600

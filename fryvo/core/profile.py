@@ -26,7 +26,12 @@ import re
 from pathlib import Path
 
 from fryvo.core.lock import FileLock
-from fryvo.core.paths import profile_path
+from fryvo.core.paths import (
+    ensure_private_dir,
+    harden_fd,
+    harden_file,
+    profile_path,
+)
 
 LANG_NAMES = {
     "ru": "Русский",
@@ -110,15 +115,13 @@ class ProfileStore:
                 self._data = {}
 
     def _write(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure_private_dir(self.path.parent)
         tmp = self.path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        harden_fd(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(self._data, f, ensure_ascii=False, indent=2)
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
+        harden_file(tmp, 0o600)
         os.replace(tmp, self.path)
 
     def save(self):

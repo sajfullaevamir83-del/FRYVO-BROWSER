@@ -96,3 +96,35 @@ def input_history_path():
 
 def workspaces_state_path():
     return state_home() / "workspaces.json"
+
+
+def ensure_private_dir(path):
+    """Создать каталог и принудительно выставить ему 0700.
+
+    mode у os.makedirs не меняет права уже существующего каталога, поэтому
+    chmod делаем явно: иначе после старых версий или ручного переноса
+    приватные данные могут остаться доступны другим пользователям.
+    """
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+    return path
+
+
+def harden_fd(fd, mode=0o600):
+    """Выставить права уже открытому файлу (в т.ч. старому .tmp)."""
+    try:
+        os.fchmod(fd, mode)
+    except OSError:
+        pass
+
+
+def harden_file(path, mode=0o600):
+    """Выставить права существующему файлу, игнорируя ошибки."""
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass

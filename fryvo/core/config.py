@@ -19,7 +19,7 @@ import json
 import os
 
 from fryvo.core.lock import FileLock
-from fryvo.core.paths import config_path
+from fryvo.core.paths import config_path, ensure_private_dir, harden_fd
 
 
 class ConfigStore:
@@ -96,9 +96,10 @@ class ConfigStore:
     def _write(self):
         tmp_path = self.path + ".tmp"
         try:
-            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True, mode=0o700)
+            ensure_private_dir(os.path.dirname(self.path) or ".")
             # Настройки пользователя (имена пространств, движки) - 0600.
             fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            harden_fd(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, indent=2, ensure_ascii=False)
             # Атомарная замена - если что-то оборвётся посреди записи

@@ -24,7 +24,7 @@ try:
 except ImportError:  # не Linux - работаем без блокировки
     fcntl = None
 
-from fryvo.core.paths import profile_data_dir
+from fryvo.core.paths import ensure_private_dir, harden_fd, profile_data_dir
 
 
 class HistoryManager:
@@ -62,8 +62,9 @@ class HistoryManager:
         if fcntl is None:
             yield
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure_private_dir(self.path.parent)
         fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        harden_fd(fd, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             yield
@@ -122,9 +123,10 @@ class HistoryManager:
 
     def _write(self):
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            ensure_private_dir(self.path.parent)
             tmp = self.path.with_name(self.path.name + ".tmp")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            harden_fd(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self.path)

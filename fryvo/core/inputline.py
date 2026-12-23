@@ -29,7 +29,7 @@ import re
 from fryvo.core import colors
 from fryvo.core.cmdparse import COMMANDS, GROUPS, FULL_WORDS
 from fryvo.core.completion import complete, word_start
-from fryvo.core.paths import input_history_path
+from fryvo.core.paths import ensure_private_dir, harden_file, input_history_path
 
 _PREFIX = re.compile(r"^/(fryvo(?=\s|$)|f)", re.IGNORECASE)
 
@@ -211,11 +211,11 @@ def create_reader(is_search, completion_ctx=None, **session_kwargs):
                 )
 
     try:
-        os.makedirs(os.path.dirname(HISTORY_FILE), exist_ok=True, mode=0o700)
+        ensure_private_dir(os.path.dirname(HISTORY_FILE))
         # История ввода может содержать личные запросы и URL: файл 0600.
         fd = os.open(HISTORY_FILE, os.O_WRONLY | os.O_CREAT, 0o600)
         os.close(fd)
-        os.chmod(HISTORY_FILE, 0o600)
+        harden_file(HISTORY_FILE, 0o600)
         session = PromptSession(
             history=FileHistory(HISTORY_FILE),
             auto_suggest=AutoSuggestFromHistory(),

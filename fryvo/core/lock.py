@@ -18,6 +18,8 @@
 import os
 from pathlib import Path
 
+from fryvo.core.paths import ensure_private_dir, harden_fd
+
 try:
     import fcntl
 except ImportError:  # не POSIX - работаем без блокировки
@@ -50,8 +52,9 @@ class FileLock:
     def acquire(self, blocking=True):
         if self._fd is not None:
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure_private_dir(self.path.parent)
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        harden_fd(fd, 0o600)
         try:
             if fcntl is not None:
                 flags = fcntl.LOCK_EX

@@ -16,6 +16,7 @@
 
 import sys
 import os
+import getpass
 import subprocess
 import time
 import atexit
@@ -24,7 +25,12 @@ from fryvo.core.command_parser import CommandParser
 from fryvo.core.session_manager import SessionManager
 from fryvo.core.config import ConfigStore
 from fryvo.core import colors, inputline
-from fryvo.core.paths import readline_history_path, daemon_log_path
+from fryvo.core.paths import (
+    daemon_log_path,
+    ensure_private_dir,
+    harden_file,
+    readline_history_path,
+)
 from fryvo.core.render import chromium_flags, gpu_enabled
 
 # Plain input() doesn't understand arrow-key escape sequences (←→↑↓) -
@@ -35,12 +41,12 @@ try:
     import readline
 
     _HISTORY_FILE = str(readline_history_path())
-    os.makedirs(os.path.dirname(_HISTORY_FILE), exist_ok=True, mode=0o700)
+    ensure_private_dir(os.path.dirname(_HISTORY_FILE))
     try:
         # История команд может содержать личные запросы и URL: файл 0600.
         fd = os.open(_HISTORY_FILE, os.O_WRONLY | os.O_CREAT, 0o600)
         os.close(fd)
-        os.chmod(_HISTORY_FILE, 0o600)
+        harden_file(_HISTORY_FILE, 0o600)
     except OSError:
         pass
     try:
@@ -136,6 +142,13 @@ class Terminal:
             return input(parser.prompt())
         except EOFError:
             return "/F EXIT"
+
+    def read_secret(self, prompt="Password: "):
+        """Скрытый ввод секрета: без эха и без записи в историю CLI."""
+        try:
+            return getpass.getpass(prompt)
+        except (EOFError, KeyboardInterrupt):
+            return None
 
 
 def main():
