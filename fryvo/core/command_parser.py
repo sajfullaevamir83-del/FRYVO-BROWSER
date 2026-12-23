@@ -130,6 +130,7 @@ class CommandParser:
         "K": "LOCK",
         "X": "EXPORT",
         "M": "IMPORT",
+        "F": "FILL",
     }
 
     def __init__(self, session_manager, terminal, config=None):
@@ -399,6 +400,8 @@ class CommandParser:
             self.cmd_vault_export(sub_args)
         elif cmd_full == "VAULT_IMPORT":
             self.cmd_vault_import(sub_args)
+        elif cmd_full == "VAULT_FILL":
+            self.cmd_vault_fill(sub_args)
         elif cmd_full == "PROFILE":
             self.cmd_profile(sub_args)
         elif cmd_full == "ADBLOCK":
@@ -654,7 +657,9 @@ class CommandParser:
             "  passwd                  change the master password\n"
             "  lock                    lock the vault in this CLI\n"
             "  export [file]           save an encrypted vault backup\n"
-            "  import <file>           merge another encrypted vault"
+            "  import <file>           merge another encrypted vault\n"
+            "  fill [site|url]         fill login/password on the current page\n"
+            "Shortcuts: f i a l g c d n p k x m"
         )
 
     def cmd_vault_init(self, args):
@@ -845,6 +850,63 @@ class CommandParser:
         except (VaultError, OSError) as e:
             return self.term.print(f"Error: {e}")
         self.term.print(f"Imported vault: {added} added, {updated} updated.")
+
+    def cmd_vault_fill(self, args):
+        raw = (args or "").strip()
+        vault = self._vault_unlocked()
+        if vault is None:
+            return None
+        page_url = ""
+        if not raw:
+            res = send_ipc({"action": "get_sessions_info"})
+            if res.get("status") == "ok":
+                for session in res.get("sessions", []):
+                    if session.get("name") == self.sm.active_session:
+                        url = session.get("url", "")
+                        if url and url not in ("New Tab", "about:blank"):
+                            page_url = url
+                        break
+            if not page_url:
+                return self.term.print(
+                    "No open page to fill. Open a site or use /F VAULT FILL <site|url>."
+                )
+            target = page_url
+        else:
+            target = raw
+        entries = vault.find_for_url(target)
+        if not entries:
+            return self.term.print(
+                f"No vault entry matches '{target}'."
+            )
+        entry = entries[0]
+        res = send_ipc({
+            "action": "autofill",
+            "session": self.sm.active_session,
+            "login": entry.get("login", ""),
+            "password": entry.get("password", ""),
+        })
+        if res.get("status") != "ok":
+            return self.term.print(f"Browser Error: {res.get('msg')}")
+        user_ok = bool(res.get("user"))
+        pass_ok = bool(res.get("pass"))
+        if not user_ok and not pass_ok:
+            return self.term.print(
+                "No login form found on the current page. "
+                "Credentials were not submitted."
+            )
+        filled = []
+        if user_ok:
+            filled.append("login")
+        if pass_ok:
+            filled.append("password")
+        message = f"Filled {' and '.join(filled)} for {entry['site']}."
+        if len(entries) > 1:
+            message += (
+                f" ({len(entries)} matching entries; used '{entry['site']}'; "
+                "specify a site to choose another.)"
+            )
+        self.term.print(message)
+        return None
 
     def cmd_logout(self):
         res = send_ipc({"action": "clear_logins"})
@@ -1441,8 +1503,11 @@ PASSWORDS (ENCRYPTED VAULT)
   /f vault lock                       lock the vault in this CLI
   /f vault export [file]              write an encrypted backup
   /f vault import <file>              merge another encrypted vault
-  Shortcuts: i a l g c d n p k x m (e.g. /f vault a site login).
+  /f vault fill [site|url]            fill login/password on the active page
+  Shortcuts: f i a l g c d n p k x m (e.g. /f vault a site login).
   Idle timeout: config.json "vault_timeout" seconds (default 300, 0 = off).
+  fill matches the current page host (or the given site/URL) against vault
+  entries and injects login/password into the page form; it never submits.
 
 DOWNLOADS
   Files saved by the browser, newest first, one list for all workspaces.

@@ -62,6 +62,64 @@ MAX_PASSWORD_LEN_STORED = 1024
 _AAD = b"fryvo-vault:v1"
 
 
+def _host(value):
+    """Достать hostname из URL или домена; None, если это не адрес."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw or " " in raw:
+        return None
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(raw)
+        host = (parts.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return None
+    if not host or "." not in host:
+        return None
+    return host[4:] if host.startswith("www.") else host
+
+
+def _entry_host(entry):
+    value = entry.get("url") or entry.get("site") or ""
+    return _host(value)
+
+
+def matching_entries(entries, target):
+    """Записи vault, подходящие под URL/домен/имя сайта, лучшие первыми."""
+    if not isinstance(target, str) or not target.strip():
+        return []
+    raw = target.strip()
+    wanted = _host(raw)
+    exact = []
+    scored = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        site = str(entry.get("site", "")).strip().lower()
+        if raw.lower() == site:
+            exact.append(entry)
+            continue
+        host = _entry_host(entry)
+        if wanted is None or host is None:
+            continue
+        if wanted == host:
+            scored.append((3, len(host), entry))
+        elif wanted.endswith("." + host):
+            scored.append((2, len(host), entry))
+        elif host.endswith("." + wanted):
+            scored.append((1, len(host), entry))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    result = []
+    for entry in exact + [item[2] for item in scored]:
+        if entry not in result:
+            result.append(entry)
+    return result
+
+
 class VaultError(RuntimeError):
     """Базовая ошибка хранилища."""
 
@@ -388,6 +446,11 @@ class VaultStore:
             if entry["site"].lower() == key:
                 return dict(entry)
         return None
+
+    def find_for_url(self, target):
+        """Подходящие записи для URL/домена (без раскрытия всех записей)."""
+        self._require_unlocked()
+        return matching_entries(self._entries, target)
 
     def add(self, site, login, password, url="", note=""):
         self._require_unlocked()

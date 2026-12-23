@@ -648,6 +648,87 @@ def _find_on_page(page, text, backward=False, timeout_ms=FIND_TIMEOUT_MS):
     }
 
 
+AUTOFILL_TIMEOUT_MS = 1500
+
+
+def _autofill_script(login, password):
+    """JavaScript для заполнения формы логина/пароля без отправки."""
+    login_json = json.dumps(str(login or ""))
+    password_json = json.dumps(str(password or ""))
+    return (
+        "(function(login, password) {\n"
+        "  function visible(el) {\n"
+        "    if (!el || el.disabled || el.readOnly) return false;\n"
+        "    var style = window.getComputedStyle(el);\n"
+        "    return style.display !== 'none' && style.visibility !== 'hidden';\n"
+        "  }\n"
+        "  function setValue(el, value) {\n"
+        "    var proto = el instanceof HTMLTextAreaElement\n"
+        "      ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;\n"
+        "    var desc = Object.getOwnPropertyDescriptor(proto, 'value');\n"
+        "    if (desc && desc.set) { desc.set.call(el, value); }\n"
+        "    else { el.value = value; }\n"
+        "    el.dispatchEvent(new Event('input', {bubbles: true}));\n"
+        "    el.dispatchEvent(new Event('change', {bubbles: true}));\n"
+        "  }\n"
+        "  var passes = Array.prototype.slice.call(\n"
+        "    document.querySelectorAll('input[type=\"password\"]')\n"
+        "  ).filter(visible);\n"
+        "  if (!passes.length) return {ok: false, user: false, pass: false};\n"
+        "  var pass = passes[0];\n"
+        "  var scope = pass.form || document;\n"
+        "  var inputs = Array.prototype.slice.call(\n"
+        "    scope.querySelectorAll('input')\n"
+        "  ).filter(function(el) {\n"
+        "    if (!visible(el)) return false;\n"
+        "    var t = (el.getAttribute('type') || 'text').toLowerCase();\n"
+        "    return t === 'text' || t === 'email' || t === 'tel' || t === '';\n"
+        "  });\n"
+        "  var user = null;\n"
+        "  for (var i = 0; i < inputs.length; i++) {\n"
+        "    if (inputs[i].compareDocumentPosition(pass) &\n"
+        "        Node.DOCUMENT_POSITION_FOLLOWING) { user = inputs[i]; }\n"
+        "  }\n"
+        "  if (!user && inputs.length) user = inputs[0];\n"
+        "  var filledUser = false, filledPass = false;\n"
+        "  if (login && user) { setValue(user, login); filledUser = true; }\n"
+        "  if (password) { setValue(pass, password); filledPass = true; }\n"
+        "  return {ok: true, user: filledUser, pass: filledPass};\n"
+        "})(" + login_json + ", " + password_json + ")"
+    )
+
+
+def _autofill_page(page, login, password, timeout_ms=AUTOFILL_TIMEOUT_MS):
+    """Заполнить форму на page и дождаться результата (или None)."""
+    if page is None:
+        return None
+    result = {"done": False, "value": None}
+    loop = QEventLoop()
+
+    def on_result(value):
+        result["done"] = True
+        result["value"] = value if isinstance(value, dict) else {}
+        loop.quit()
+
+    timer = QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(loop.quit)
+    timer.start(timeout_ms)
+    try:
+        page.runJavaScript(_autofill_script(login, password), on_result)
+        if not result["done"]:
+            loop.exec()
+    finally:
+        timer.stop()
+    if not result["done"]:
+        return None
+    value = result["value"] or {}
+    return {
+        "user": bool(value.get("user")),
+        "pass": bool(value.get("pass")),
+    }
+
+
 class SessionWindow(QMainWindow):
     ZOOM_MIN = 0.25
     ZOOM_MAX = 5.0
@@ -1145,6 +1226,12 @@ class SessionWindow(QMainWindow):
             return None
         return _find_on_page(self.page, "")
 
+    def fill_credentials(self, login, password):
+        """Заполнить логин/пароль в форме текущей страницы (без submit)."""
+        if self.page is None:
+            return None
+        return _autofill_page(self.page, login, password)
+
     def _discard_page(self):
         """Спящее окно отдаёт память рендерера.
 
@@ -1542,6 +1629,23 @@ def handle_ipc_main_thread(request):
             "factor": factor,
             "percent": round(factor * 100),
         }
+    elif action == "autofill":
+        if session not in windows:
+            return {
+                "status": "error",
+                "msg": f"No open window for workspace '{session}'",
+            }
+        login = request.get("login", "")
+        password = request.get("password", "")
+        if not isinstance(login, str) or not isinstance(password, str):
+            return {"status": "error", "msg": "login and password must be strings"}
+        if len(login) > 1024 or len(password) > 4096:
+            return {"status": "error", "msg": "credentials are too long"}
+        win = windows[session]
+        res = win.fill_credentials(login, password)
+        if res is None:
+            return {"status": "error", "msg": "Fill request timed out or no page"}
+        return {"status": "ok", **res}
     elif action == "sleep_session":
         # Закрыть окно workspace, не удаляя сам workspace: он остаётся
         # в списке, состоянии и (для приватного) в памяти до /f exit.

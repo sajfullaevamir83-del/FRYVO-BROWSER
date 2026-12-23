@@ -69,6 +69,7 @@ _VAULT_SUBS = {
     "k": ("lock", None),
     "x": ("export", "opt"),
     "m": ("import", "arg"),
+    "f": ("fill", "opt"),
 }
 
 _GROUP_BY_NAME = {

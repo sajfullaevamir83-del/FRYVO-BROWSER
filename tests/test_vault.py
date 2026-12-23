@@ -251,6 +251,130 @@ def test_vault_commands_do_not_print_password_in_list(tmp_path, monkeypatch):
     assert "Vault is empty." in term.output()
 
 
+def test_vault_matching_entries_by_host():
+    from fryvo.core.vault import matching_entries
+
+    entries = [
+        {"site": "github.com", "login": "a", "password": "p"},
+        {"site": "login.github.com", "login": "b", "password": "p"},
+        {"site": "example", "login": "c", "password": "p",
+         "url": "https://app.example.org/login"},
+        {"site": "other.example", "login": "d", "password": "p"},
+    ]
+    matches = matching_entries(entries, "https://github.com/session")
+    assert [e["site"] for e in matches] == ["github.com", "login.github.com"]
+    matches = matching_entries(entries, "app.example.org")
+    assert matches[0]["site"] == "example"
+    assert matching_entries(entries, "example")[0]["site"] == "example"
+    assert matching_entries(entries, "https://unrelated.test") == []
+    assert matching_entries(entries, "") == []
+
+
+def test_vault_fill_sends_credentials_for_current_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    term = FakeTerm(["MasterPass123!", "MasterPass123!", "TopSecret123!", "TopSecret123!"])
+    config = ConfigStore(str(tmp_path / "config" / "config.json"))
+    parser = CommandParser(FakeSessions(), term, config)
+    parser.vault = VaultStore(
+        tmp_path / "data" / "vault" / "vault.json", kdf_n=FAST_KDF
+    )
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        if request["action"] == "get_sessions_info":
+            return {
+                "status": "ok",
+                "sessions": [{
+                    "name": "main",
+                    "url": "https://github.com/login",
+                }],
+            }
+        if request["action"] == "autofill":
+            return {"status": "ok", "user": True, "pass": True}
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+    parser.parse("/f vault init")
+    parser.parse("/f vault add github.com alice")
+    term.lines.clear()
+    parser.parse("/f vault fill")
+    assert calls[-1]["action"] == "autofill"
+    assert calls[-1]["login"] == "alice"
+    assert calls[-1]["password"] == "TopSecret123!"
+    out = term.output()
+    assert "Filled login and password for github.com" in out
+    assert "TopSecret123!" not in out
+
+    # Явный сайт и отсутствие совпадения.
+    calls.clear()
+    parser.parse("/f vault fill missing.example")
+    assert "No vault entry matches" in term.output()
+
+
+def test_autofill_script_encodes_values_and_reports_fields(monkeypatch):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    script = bm._autofill_script('al"ice', "p'w</script>")
+    assert 'al\\"ice' in script
+    assert "p'w</script>" in script
+    assert "submit" not in script.lower().split("//")[0]
+
+    class FakePage:
+        def runJavaScript(self, code, callback):
+            assert "querySelectorAll" in code
+            callback({"ok": True, "user": True, "pass": True})
+
+    assert bm._autofill_page(FakePage(), "alice", "secret") == {
+        "user": True,
+        "pass": True,
+    }
+    assert bm._autofill_page(None, "alice", "secret") is None
+
+
+def test_ipc_autofill_validation(monkeypatch):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        def __init__(self):
+            self.calls = []
+
+        def fill_credentials(self, login, password):
+            self.calls.append((login, password))
+            return {"user": True, "pass": True}
+
+    win = FakeWin()
+    monkeypatch.setattr(bm, "windows", {"main": win})
+    res = bm.handle_ipc_main_thread({
+        "action": "autofill",
+        "session": "main",
+        "login": "alice",
+        "password": "secret",
+    })
+    assert res == {"status": "ok", "user": True, "pass": True}
+    assert win.calls == [("alice", "secret")]
+    assert bm.handle_ipc_main_thread({
+        "action": "autofill",
+        "session": "missing",
+        "login": "alice",
+        "password": "secret",
+    })["status"] == "error"
+    assert bm.handle_ipc_main_thread({
+        "action": "autofill",
+        "session": "main",
+        "login": 5,
+        "password": "secret",
+    })["status"] == "error"
+
+
 def test_vault_command_wrong_master_and_gen(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))

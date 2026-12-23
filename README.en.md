@@ -1,6 +1,6 @@
 # FRYVO Browser — Terminal Edition
 
-**Version 1.1.0** · [Русская версия](README.md)
+**Version 1.2.0** · [Русская версия](README.md)
 
 A terminal browser: pages are rendered in a real QtWebEngine (Chromium) window,
 while navigation and control happen from the terminal in a vim-like style
@@ -75,9 +75,10 @@ Project repository: **https://github.com/sajfullaevamir83-del/FRYVO-BROWSER**
   the key from the master password and `AES-256-GCM` encrypts the whole file
   (even site names and logins). The master password and entry passwords are
   typed hidden and never enter CLI history; the master password is not stored
-  anywhere. The vault lives in the CLI process only (the daemon/IPC know
-  nothing about it and spend no RAM on it) and supports idle auto-lock, a
-  password generator, encrypted export/import and clipboard copy.
+  anywhere. The vault lives in the CLI process and supports idle auto-lock, a
+  password generator, encrypted export/import, clipboard copy and form
+  autofill (`/f vault fill`); the daemon receives the login/password over the
+  local socket only for the fill request and does not store them.
 - **Privacy and anti-tracking** — third-party cookies are blocked, requests
   carry `DNT: 1` and `Sec-GPC: 1`, cross-origin `Referer` is reduced to the
   origin (and removed in private windows), hyperlink-auditing pings are
@@ -841,9 +842,10 @@ CLI (the daemon and QtWebEngine know nothing about bookmarks).
 
 ### Password vault
 
-Encrypted local vault at `~/.local/share/fryvo/vault/vault.json`. It runs
-only inside the CLI process: the daemon knows nothing about it, IPC is not
-used, and browser RAM usage does not grow.
+Encrypted local vault at `~/.local/share/fryvo/vault/vault.json`. The vault
+runs in the CLI process; the daemon only sees credentials during
+`/f vault fill`, when the CLI sends login/password over the protected local
+socket for the fill request. They are not written to disk or daemon logs.
 
 | Command | Description |
 | --- | --- |
@@ -858,8 +860,14 @@ used, and browser RAM usage does not grow.
 | `/f vault lock` | lock the vault in this CLI process |
 | `/f vault export [file]` | save an encrypted backup (default `~/fryvo-vault-backup.json`) |
 | `/f vault import <file>` | merge entries from another encrypted vault |
+| `/f vault fill [site|url]` | fill login and password on the active page |
 
-Short subcommands: `i a l g c d n p k x m`, e.g. `/f vault a site login`.
+Short subcommands: `f i a l g c d n p k x m`, e.g. `/f vault a site login`.
+`/f vault fill` uses the active page URL (or the given site/URL), matches its
+host against the entry domain (`site` or `url`) and fills the login/password
+fields via JavaScript; it never submits the form. If several entries match,
+the most exact one is used and you can pick another by naming it explicitly:
+`/f vault fill github.com`.
 
 **How protection works.** The master password is never stored: `scrypt`
 (`n=32768, r=8, p=1`, random salt) derives the key and `AES-256-GCM`
