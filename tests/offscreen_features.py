@@ -176,12 +176,18 @@ class FakeSessions:
 class FakeTerm:
     def __init__(self):
         self.lines = []
+        self.confirm_questions = []
 
     def print(self, text):
         self.lines.append(text)
 
     def print_raw(self, text):
         self.lines.append(text)
+
+    def confirm(self, question):
+        # Offscreen-тест не читает stdin: подтверждаем удаление явно.
+        self.confirm_questions.append(question)
+        return True
 
     def output(self):
         return "\n".join(self.lines)

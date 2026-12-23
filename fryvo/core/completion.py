@@ -269,7 +269,7 @@ def _tokens_context(extra):
 
 
 def _complete_argument(name, sub, token, ctx):
-    if name == "workspace" and sub in ("use", "close"):
+    if name == "workspace" and sub in ("use", "close", "sleep"):
         workspaces = _ctx_get(ctx, "workspaces", []) or []
         private = set(_ctx_get(ctx, "private", []) or [])
         candidates = [

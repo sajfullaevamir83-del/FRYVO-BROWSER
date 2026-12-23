@@ -177,15 +177,21 @@ def test_generate_password_length_and_classes():
 
 
 class FakeTerm:
-    def __init__(self, secrets=()):
+    def __init__(self, secrets=(), confirm_answer=True):
         self.lines = []
         self.secrets = list(secrets)
+        self.confirm_answer = confirm_answer
+        self.confirm_questions = []
 
     def print(self, text):
         self.lines.append(text)
 
     def print_raw(self, text):
         self.lines.append(text)
+
+    def confirm(self, question):
+        self.confirm_questions.append(question)
+        return bool(self.confirm_answer)
 
     def read_secret(self, prompt="Password: "):
         assert self.secrets, f"unexpected secret prompt: {prompt}"
@@ -229,6 +235,17 @@ def test_vault_commands_do_not_print_password_in_list(tmp_path, monkeypatch):
     term.secrets = ["MasterPass123!"]
     parser.parse("/f vault get github.com")
     assert "TopSecret123!" in term.output()
+
+    # Удаление записи требует подтверждения; отмена ничего не стирает.
+    term.confirm_answer = False
+    term.lines.clear()
+    parser.parse("/f vault del github.com")
+    assert "Cancelled." in term.output()
+    parser.parse("/f vault list")
+    assert "github.com — alice" in term.output()
+    assert "Warning:" in term.confirm_questions[-1]
+
+    term.confirm_answer = True
     parser.parse("/f vault del github.com")
     parser.parse("/f vault list")
     assert "Vault is empty." in term.output()

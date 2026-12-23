@@ -81,6 +81,7 @@ class CommandParser:
         "L": "LIST",
         "U": "USE",
         "D": "CLOSE",  # D = delete/close
+        "S": "SLEEP",  # close window, keep workspace
         "P": "PRIVATE",
     }
 
@@ -309,7 +310,21 @@ class CommandParser:
             self.sm.list_sessions(self.term)
         elif cmd_full == "SESSION_USE":
             self.sm.use(sub_args, self.term)
+        elif cmd_full == "SESSION_SLEEP":
+            self.sm.sleep(sub_args, self.term)
         elif cmd_full == "SESSION_CLOSE":
+            name = sub_args.strip()
+            sessions = getattr(self.sm, "sessions", None)
+            if name and (sessions is None or name in sessions):
+                extra = (
+                    " Its private session will be wiped."
+                    if name in getattr(self.sm, "private", ())
+                    else " To close the window without deleting, use /f workspace sleep."
+                )
+                if not self._confirm(
+                    f"Warning: delete workspace '{name}' and its saved state?{extra}"
+                ):
+                    return self.term.print("Cancelled.")
             self.sm.close(sub_args, self.term)
         elif cmd_full == "ENGINE_LIST":
             self.engines.list_engines(self.term)
@@ -318,6 +333,13 @@ class CommandParser:
         elif cmd_full == "ENGINE_ADD":
             self.engines.add_engine(sub_args, self.term)
         elif cmd_full == "ENGINE_DEL":
+            name = sub_args.strip()
+            engines = getattr(self.engines, "engines", None)
+            aliases = getattr(self.engines, "aliases", {}) or {}
+            if name and (
+                engines is None or name in engines or name in aliases
+            ) and not self._confirm(f"Warning: remove search engine '{name}'?"):
+                return self.term.print("Cancelled.")
             self.engines.remove_engine(sub_args, self.term)
         elif cmd_full == "HISTORY_LIST":
             self.cmd_history_list(sub_args)
@@ -336,7 +358,10 @@ class CommandParser:
         elif cmd_full == "BOOKMARK_DEL":
             self.cmd_bookmark_del(sub_args)
         elif cmd_full == "BOOKMARK_CLEAR":
-            self.bookmarks.clear(self.term)
+            if not self._confirm("Warning: delete all bookmarks?"):
+                self.term.print("Cancelled.")
+            else:
+                self.bookmarks.clear(self.term)
         elif cmd_full == "BOOKMARK_EXPORT":
             self.cmd_bookmark_export(sub_args)
         elif cmd_full == "BOOKMARK_IMPORT":
@@ -425,6 +450,22 @@ class CommandParser:
             return True
         return False
 
+    def _confirm(self, question):
+        """Спросить подтверждение перед удалением важных данных.
+
+        Terminal в CLI реализует confirm(); заглушки в тестах и старые
+        реализации могут его не иметь - тогда используем обычный input().
+        При EOF/Ctrl+C/недоступном вводе действие отменяется (безопасно).
+        """
+        confirmer = getattr(self.term, "confirm", None)
+        try:
+            if confirmer is not None:
+                return bool(confirmer(question))
+            answer = input(f"{question} [y/N]: ")
+        except (EOFError, KeyboardInterrupt, OSError):
+            return False
+        return answer.strip().lower() in ("y", "yes", "да", "д")
+
     def cmd_history_list(self, args):
         if self._private_no_history():
             return
@@ -449,6 +490,8 @@ class CommandParser:
     def cmd_history_clear(self, args):
         arg = args.strip()
         if arg.upper() == "ALL":
+            if not self._confirm("Warning: clear history for all workspaces?"):
+                return self.term.print("Cancelled.")
             self.history.clear_all(self.term)
         elif arg:
             # История любого пространства по имени, в том числе уже закрытого
@@ -457,9 +500,14 @@ class CommandParser:
             elif arg not in self.sm.sessions and arg not in self.history.load_data():
                 self.term.print(f"No workspace or history named '{arg}'.")
             else:
+                if not self._confirm(f"Warning: clear history for workspace '{arg}'?"):
+                    return self.term.print("Cancelled.")
                 self.history.clear(arg, self.term)
         elif not self._private_no_history():
-            self.history.clear(self.sm.active_session, self.term)
+            ws = self.sm.active_session
+            if not self._confirm(f"Warning: clear history for workspace '{ws}'?"):
+                return self.term.print("Cancelled.")
+            self.history.clear(ws, self.term)
 
     def cmd_history_del(self, args):
         parts = args.split()
@@ -472,6 +520,10 @@ class CommandParser:
         ws = parts[1] if len(parts) > 1 else self.sm.active_session
         if ws in self.sm.private:
             return self.term.print("Private workspaces keep no history.")
+        if not self._confirm(
+            f"Warning: delete history entry #{index} from workspace '{ws}'?"
+        ):
+            return self.term.print("Cancelled.")
         self.history.delete_entry(ws, index, self.term)
 
     def cmd_bookmark_add(self, args):
@@ -514,6 +566,10 @@ class CommandParser:
             return self.term.print(
                 "Usage: /F BOOKMARK DEL <number>  (numbers: /F BOOKMARK LIST)"
             )
+        if self.bookmarks.get_url(index) is None:
+            return self.bookmarks.delete(index, self.term)
+        if not self._confirm(f"Warning: delete bookmark #{index}?"):
+            return self.term.print("Cancelled.")
         self.bookmarks.delete(index, self.term)
 
     def cmd_bookmark_export(self, args):
@@ -700,6 +756,8 @@ class CommandParser:
         raw = (args or "").strip()
         if not raw or " " in raw:
             return self.term.print("Usage: /F VAULT DEL <site>")
+        if not self._confirm(f"Warning: delete vault entry for '{raw}'?"):
+            return self.term.print("Cancelled.")
         vault = self._vault_unlocked()
         if vault is None:
             return
@@ -900,6 +958,11 @@ class CommandParser:
     def cmd_profile(self, args):
         parts = args.split(None, 2)
         if parts and parts[0].upper() == "LOGOUT":
+            if not self._confirm(
+                "Warning: sign out of all sites and clear cookies, cache and "
+                "local storage of the shared profile?"
+            ):
+                return self.term.print("Cancelled.")
             return self.cmd_logout()
         if not parts:
             self.user.load()
@@ -1301,16 +1364,21 @@ WORKSPACES
   /f workspace[w] private[p] [name]           create private, e.g. /fwp
   /f workspace[w] list[l]                     list workspaces
   /f workspace[w] use[u] <name>               switch/focus workspace
-  /f workspace[w] close[d] <name>             close (the current one too)
+  /f workspace[w] close[d] <name>             delete workspace (asks confirm)
+  /f workspace[w] sleep[s] <name>             close window, keep workspace
   Names: Latin letters, digits, - and _ (study, work-2).
   How it works: all normal workspaces share cookies and logins (one
   profile); private workspaces have their own in-memory cookies, keep no
   history and are wiped when FRYVO exits. The active workspace is shown in
   the prompt: fryvo[main]> or fryvo[private:name]>.
-  Closing a normal workspace window puts it to sleep: the workspace stays in
-  /f workspace list, but its page is discarded (not rendered, no renderer
-  memory); /f workspace use wakes it. Closing a private window wipes its
-  cookies/cache immediately; the name stays and reopening starts clean.
+  /f workspace sleep closes the window but keeps the workspace in the list
+  (saved URL/zoom/mute and private session stay); /f workspace use wakes it.
+  /f workspace close deletes the workspace and asks for confirmation.
+  Closing a normal workspace window puts it to sleep just like sleep above;
+  closing a private workspace window wipes its cookies/cache immediately.
+  Destructive commands (profile logout, workspace close, engine removal,
+  history/bookmark clear, bookmark/vault/history deletion) ask for y/N
+  confirmation; anything other than y/yes/да is treated as No.
   Created but never-opened workspaces get a window only on first use/go.
   The last page, zoom and mute of a workspace are restored on the next
   launch (private workspaces restore nothing).

@@ -154,6 +154,14 @@ class Terminal:
         except (EOFError, KeyboardInterrupt):
             return None
 
+    def confirm(self, question):
+        """Подтверждение опасного действия: только явное y/yes/да."""
+        try:
+            answer = input(f"{question} [y/N]: ")
+        except (EOFError, KeyboardInterrupt):
+            return False
+        return answer.strip().lower() in ("y", "yes", "да", "д")
+
 
 def main():
     term = Terminal()

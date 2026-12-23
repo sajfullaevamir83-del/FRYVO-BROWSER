@@ -228,6 +228,55 @@ class SessionManager:
                 return s
         return others[0]
 
+    def sleep(self, name, term):
+        """Закрыть окно workspace, не удаляя его из списка и конфига.
+
+        Отличие от close(): пространство остаётся в /fwl, его сохранённые
+        URL/масштаб/звук не стираются, приватная сессия не уничтожается.
+        Активное пространство переключается на другое, если оно есть.
+        """
+        if not name:
+            return term.print("Missing argument: <name>")
+        with self._transaction():
+            self._sync_from_config()
+            if name not in self.sessions:
+                return term.print(f"Error: Workspace '{name}' not found.")
+
+            was_active = name == self.active_session
+            target = None
+            if was_active:
+                target = self._pick_next(name)
+                if target is not None:
+                    res = send_ipc({
+                        "action": "use_session",
+                        "session": target,
+                        "private": target in self.private,
+                    })
+                    if res.get("status") != "ok":
+                        return term.print(f"IPC Error: {res.get('msg')}")
+
+            res = send_ipc({"action": "sleep_session", "session": name})
+            if res.get("status") != "ok":
+                return term.print(f"IPC Error: {res.get('msg')}")
+
+            if was_active and target is not None:
+                self.active_session = target
+                if target not in self.private:
+                    self._last_normal = target
+            if self._last_normal not in self.sessions or self._last_normal in self.private:
+                normal = [s for s in self.sessions if s not in self.private]
+                self._last_normal = normal[0]
+            if self.active_session not in self.private:
+                self._last_normal = self.active_session
+            self._write_to_config()
+
+            term.print(
+                f"Closed workspace window: {name} "
+                f"(kept; wake with /f workspace use {name})"
+            )
+            if was_active and target is not None:
+                term.print(f"Switched to workspace: {self.active_session}")
+
     def close(self, name, term):
         if not name:
             return term.print("Missing argument: <name>")

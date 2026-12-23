@@ -319,3 +319,68 @@ def test_list_sessions_marks_sleeping_and_not_open(config, fake_ipc, monkeypatch
     assert "Work Page — https://work.example  (sleeping)" in out
     assert "Saved Page — https://saved.example  (not open)" in out
     assert "private1" in out and "(not open)" in out
+
+
+def test_sleep_keeps_workspace_and_switches_active(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    sm.use("work", term)
+    fake_ipc.clear()
+
+    sm.sleep("work", term)
+
+    assert sm.sessions == ["main", "work"]
+    assert config.data["sessions"] == ["main", "work"]
+    assert sm.active_session == "main"
+    assert fake_ipc == [
+        {"action": "use_session", "session": "main", "private": False},
+        {"action": "sleep_session", "session": "work"},
+    ]
+    out = term.output()
+    assert "Closed workspace window: work" in out
+    assert "kept; wake with /f workspace use work" in out
+    assert "Switched to workspace: main" in out
+
+
+def test_sleep_inactive_does_not_switch_or_delete(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create("work", term)
+    sm.use("work", term)
+    fake_ipc.clear()
+    term.lines.clear()
+
+    sm.sleep("main", term)
+
+    assert sm.active_session == "work"
+    assert sm.sessions == ["main", "work"]
+    assert fake_ipc == [{"action": "sleep_session", "session": "main"}]
+    assert "Switched" not in term.output()
+
+
+def test_sleep_private_stays_in_memory_until_daemon_exit(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.create_private("", term)
+    sm.use("private1", term)
+    fake_ipc.clear()
+
+    sm.sleep("private1", term)
+
+    assert "private1" in sm.sessions
+    assert "private1" in sm.private
+    assert sm.active_session == "main"
+    assert "private1" not in config.data["sessions"]
+    assert {"action": "sleep_session", "session": "private1"} in fake_ipc
+
+
+def test_sleep_unknown_and_missing(config, fake_ipc):
+    sm = SessionManager(config)
+    term = FakeTerm()
+    sm.sleep("nope", term)
+    assert "not found" in term.output()
+
+    term = FakeTerm()
+    sm.sleep("", term)
+    assert "Missing argument" in term.output()

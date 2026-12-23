@@ -74,6 +74,7 @@ GROUPS = {
         "l": ("list", None),
         "u": ("use", "arg"),
         "d": ("close", "arg"),
+        "s": ("sleep", "arg"),
         "p": ("private", "opt"),
     }),
     "y": ("history", {

@@ -240,6 +240,14 @@ def test_workspace_names_use_and_close():
         "secret",
     ]
     assert texts(complete("/fwd wo", 7, CTX)) == ["work-2"]
+    assert texts(complete("/fws ", 6, CTX)) == [
+        "main",
+        "study",
+        "work-2",
+        "secret",
+    ]
+    assert texts(complete("/fws wo", 8, CTX)) == ["work-2"]
+    assert texts(complete("/f workspace sleep st", 23, CTX)) == ["study"]
     assert texts(complete("/fw d ", 7, CTX)) == [
         "main",
         "study",

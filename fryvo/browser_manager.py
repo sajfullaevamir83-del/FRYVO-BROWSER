@@ -1100,9 +1100,13 @@ class SessionWindow(QMainWindow):
 
         Само окно и имя workspace остаются в windows, поэтому /fwl и
         /fwu его видят; при следующем показе страница загрузится заново.
+        В low-RAM режиме страница уничтожается сразу, не дожидаясь таймера.
         """
         if self.isVisible():
             self.hide()
+        if low_ram_active():
+            self._unload_page()
+            return self._unloaded
         self._discard_page()
         return self._page_discarded
 
@@ -1447,6 +1451,16 @@ def handle_ipc_main_thread(request):
             "factor": factor,
             "percent": round(factor * 100),
         }
+    elif action == "sleep_session":
+        # Закрыть окно workspace, не удаляя сам workspace: он остаётся
+        # в списке, состоянии и (для приватного) в памяти до /f exit.
+        win = windows.get(session)
+        if win is not None:
+            try:
+                win.sleep()
+            except RuntimeError:
+                pass
+        return {"status": "ok"}
     elif action == "close_session":
         if session in windows:
             win = windows[session]

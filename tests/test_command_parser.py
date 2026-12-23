@@ -24,14 +24,23 @@ from fryvo.core.config import ConfigStore
 
 
 class FakeTerm:
-    def __init__(self):
+    def __init__(self, confirm_answer=True):
         self.lines = []
+        self.confirm_answer = confirm_answer
+        self.confirm_questions = []
 
     def print(self, text):
         self.lines.append(text)
 
     def print_raw(self, text):
         self.lines.append(text)
+
+    def confirm(self, question):
+        self.confirm_questions.append(question)
+        answer = self.confirm_answer
+        if callable(answer):
+            return bool(answer(question))
+        return bool(answer)
 
     def output(self):
         return "\n".join(self.lines)
@@ -1003,3 +1012,96 @@ def test_play_command_reports_missing_tools(parser, monkeypatch):
     monkeypatch.setattr(player, "launch", boom)
     p.cmd_play("https://youtu.be/abc")
     assert "Player Error: Missing mpv, yt-dlp" in term.output()
+
+
+def test_destructive_commands_ask_confirmation_and_cancel(parser, monkeypatch):
+    p, term = parser
+    calls = []
+
+    def fake_send(request, timeout=2.0):
+        calls.append(request)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cp_module, "send_ipc", fake_send)
+
+    # /fp logout: подтверждение с предупреждением, отмена не шлёт IPC.
+    term.confirm_answer = False
+    p.parse("/f profile logout")
+    assert "Cancelled." in term.output()
+    assert calls == []
+    assert "Warning:" in term.confirm_questions[-1]
+    assert "clear cookies" in term.confirm_questions[-1]
+
+    term.lines.clear()
+    term.confirm_answer = True
+    p.parse("/f profile logout")
+    assert calls[-1] == {"action": "clear_logins"}
+    assert "Signed out of all sites" in term.output()
+
+    # /fkc: отмена сохраняет закладки, подтверждение удаляет.
+    p.bookmarks.add("example.com", "Example", term)
+    term.lines.clear()
+    term.confirm_answer = False
+    p.parse("/fkc")
+    assert "Cancelled." in term.output()
+    assert len(p.bookmarks.entries()) == 1
+    term.lines.clear()
+    term.confirm_answer = True
+    p.parse("/fkc")
+    assert p.bookmarks.entries() == []
+
+    # /fyc: отмена не стирает историю.
+    p.history.record("main", "https://a.example")
+    term.lines.clear()
+    term.confirm_answer = False
+    p.parse("/fyc")
+    assert "Cancelled." in term.output()
+    assert p.history.load_data()["main"] == ["https://a.example"]
+    term.lines.clear()
+    term.confirm_answer = True
+    p.parse("/fyc")
+    assert p.history.load_data()["main"] == []
+
+    # /fed: удаление движка тоже требует подтверждения.
+    term.lines.clear()
+    term.confirm_answer = False
+    p.parse("/fed bing")
+    assert "Cancelled." in term.output()
+    assert "bing" in p.engines.engines
+    term.lines.clear()
+    term.confirm_answer = True
+    p.parse("/fed bing")
+    assert "Removed search engine: bing" in term.output()
+    assert "bing" not in p.engines.engines
+
+
+def test_workspace_close_confirms_and_sleep_routes_without_delete(parser):
+    p, term = parser
+    p.sm.sessions = ["main", "work"]
+    p.sm.private = set()
+    calls = []
+    p.sm.close = lambda name, term: calls.append(("close", name))
+    p.sm.sleep = lambda name, term: calls.append(("sleep", name))
+
+    term.confirm_answer = False
+    p.parse("/fwd work")
+    assert calls == []
+    assert "Cancelled." in term.output()
+    assert "Warning:" in term.confirm_questions[-1]
+    assert "/f workspace sleep" in term.confirm_questions[-1]
+
+    term.lines.clear()
+    term.confirm_answer = True
+    p.parse("/f workspace close work")
+    assert calls == [("close", "work")]
+
+    term.lines.clear()
+    p.parse("/fws work")
+    assert calls[-1] == ("sleep", "work")
+    assert "workspace sleep" not in term.output()  # это не подсказка про удаление
+
+    # Неизвестное имя не должно спрашивать подтверждение удаления.
+    before = len(term.confirm_questions)
+    term.lines.clear()
+    p.parse("/fwd nope")
+    assert len(term.confirm_questions) == before

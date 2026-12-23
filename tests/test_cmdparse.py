@@ -62,6 +62,10 @@ def test_groups_short_and_long_forms():
     assert parse("/fwp") == [["workspace", "private"]]
     assert parse("/fw private") == [["workspace", "private"]]
     assert parse("/fw use study") == [["workspace", "use", "study"]]
+    assert parse("/fws study") == [["workspace", "sleep", "study"]]
+    assert parse("/f workspace sleep study") == [
+        ["workspace", "sleep", "study"]
+    ]
     assert parse("/fyg 3") == [["history", "go", "3"]]
     assert parse("/fyc all") == [["history", "clear", "all"]]
     assert parse("/fhistory list") == [["history", "list"]]

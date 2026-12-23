@@ -938,3 +938,36 @@ def test_memory_guard_unloads_only_sleeping_workspaces(monkeypatch):
     assert bm.memory_guard_tick(now=200.0) == 0
     monkeypatch.setattr(bm, "_LOW_RAM_CACHE", False)
     assert bm.memory_guard_tick(now=300.0) == 0
+
+
+def test_ipc_sleep_session_keeps_window_and_does_not_forget_state(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from fryvo import browser_manager as bm
+
+    class FakeWin:
+        def __init__(self):
+            self.slept = 0
+
+        def sleep(self):
+            self.slept += 1
+
+    win = FakeWin()
+    monkeypatch.setattr(bm, "windows", {"work": win})
+
+    def fail_forget(name):
+        raise AssertionError("sleep_session must not delete workspace state")
+
+    monkeypatch.setattr(bm, "_forget_window_state", fail_forget)
+    res = bm.handle_ipc_main_thread(
+        {"action": "sleep_session", "session": "work"}
+    )
+    assert res == {"status": "ok"}
+    assert win.slept == 1
+    assert "work" in bm.windows
+    assert bm.windows["work"] is win
+
+    # Неоткрытое окно: команда идемпотентна и не падает.
+    res = bm.handle_ipc_main_thread(
+        {"action": "sleep_session", "session": "not-open"}
+    )
+    assert res == {"status": "ok"}
