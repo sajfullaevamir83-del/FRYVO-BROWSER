@@ -528,12 +528,18 @@ def main():
     sleep_win.show()
     run_and_wait_load(sleep_win, lambda: sleep_win.navigate(f"{base}/page"))
     assert sleep_win.isVisible() and not sleep_win.is_sleeping()
+    low_ram = bm.low_ram_active()
     sleep_win.close()
-    assert wait_until(lambda: sleep_win._page_discarded, 3.0), "страница не уснула"
+    if low_ram:
+        # Low-RAM режим: через 2 секунды страница и view уничтожаются целиком.
+        assert wait_until(lambda: sleep_win._unloaded, 5.0), "страница не выгружена"
+        assert sleep_win.page is None and sleep_win.view is None
+    else:
+        assert wait_until(lambda: sleep_win._page_discarded, 3.0), "страница не уснула"
+        assert sleep_win.page.lifecycleState() == (
+            bm.QWebEnginePage.LifecycleState.Discarded
+        )
     assert sleep_win.is_sleeping()
-    assert sleep_win.page.lifecycleState() == (
-        bm.QWebEnginePage.LifecycleState.Discarded
-    )
     assert "sleep-test" in bm.windows, "workspace должен остаться после закрытия окна"
 
     infos = {
@@ -546,12 +552,21 @@ def main():
     assert infos["sleep-test"]["sleeping"] is True
 
     sleep_win.show()
-    assert wait_until(lambda: not sleep_win.is_sleeping(), 3.0), "страница не проснулась"
-    assert sleep_win.page.lifecycleState() == (
-        bm.QWebEnginePage.LifecycleState.Active
-    )
+    assert wait_until(lambda: not sleep_win.is_sleeping(), 5.0), "страница не проснулась"
+    if low_ram:
+        assert sleep_win.page is not None
+        assert wait_until(
+            lambda: sleep_win.current_url().endswith("/page"), 5.0
+        ), "URL не восстановился после low-RAM выгрузки"
+    else:
+        assert sleep_win.page.lifecycleState() == (
+            bm.QWebEnginePage.LifecycleState.Active
+        )
     sleep_win.close()
-    assert wait_until(lambda: sleep_win._page_discarded, 3.0)
+    if low_ram:
+        assert wait_until(lambda: sleep_win._unloaded, 5.0)
+    else:
+        assert wait_until(lambda: sleep_win._page_discarded, 3.0)
 
     # 8. Закрытие приватного окна освобождает его профиль и стирает сессию;
     #    имя workspace остаётся у CLI и откроется заново с чистым профилем.
