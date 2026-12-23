@@ -18,6 +18,7 @@ source venv/bin/activate
 if ! python3 - <<'PY' 2>/dev/null
 import PyQt6.QtWebEngineWidgets  # noqa: F401
 import prompt_toolkit  # noqa: F401
+import cryptography  # noqa: F401
 PY
 then
     echo "Installing dependencies..."

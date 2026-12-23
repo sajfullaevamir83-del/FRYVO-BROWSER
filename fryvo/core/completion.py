@@ -40,6 +40,7 @@ _FULL_GROUPS = {
     "workspace": "workspace",
     "session": "workspace",
     "download": "download",
+    "vault": "vault",
 }
 _FULL_KINDS = {name: kind for name, kind in COMMANDS.values()}
 _FULL_KINDS.update({
@@ -49,11 +50,27 @@ _FULL_KINDS.update({
     "mute": "opt",
     "ram": "opt",
     "memory": "opt",
+    "vault": "opt",
 })
+
+_VAULT_SUBS = {
+    "i": ("init", None),
+    "a": ("add", "arg"),
+    "l": ("list", None),
+    "g": ("get", "arg"),
+    "c": ("copy", "arg"),
+    "d": ("del", "arg"),
+    "n": ("gen", "opt"),
+    "p": ("passwd", None),
+    "k": ("lock", None),
+    "x": ("export", "opt"),
+    "m": ("import", "arg"),
+}
 
 _GROUP_BY_NAME = {
     group_name: subs for group_name, subs in GROUPS.values()
 }
+_GROUP_BY_NAME["vault"] = _VAULT_SUBS
 
 
 def _ctx_get(ctx, key, default=None):

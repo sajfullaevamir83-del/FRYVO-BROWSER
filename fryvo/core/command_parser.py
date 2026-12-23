@@ -32,6 +32,17 @@ from fryvo.core.memory import MemoryMonitor, format_bytes
 from fryvo.core.cmdparse import parse as parse_vim, ParseError
 from fryvo.core.profile import ProfileStore
 from fryvo.core.url_detect import looks_like_url, normalize_url
+from fryvo.core.vault import (
+    DEFAULT_IDLE_TIMEOUT,
+    DEFAULT_PASSWORD_LEN,
+    VaultCorruptedError,
+    VaultError,
+    VaultNotFoundError,
+    VaultStore,
+    WrongPasswordError,
+    copy_to_clipboard,
+    generate_password,
+)
 from fryvo.core import colors
 
 
@@ -95,6 +106,20 @@ class CommandParser:
         "L": "LIST",
     }
 
+    VAULT_ALIASES = {
+        "I": "INIT",
+        "A": "ADD",
+        "L": "LIST",
+        "G": "GET",
+        "C": "COPY",
+        "D": "DEL",
+        "N": "GEN",
+        "P": "PASSWD",
+        "K": "LOCK",
+        "X": "EXPORT",
+        "M": "IMPORT",
+    }
+
     def __init__(self, session_manager, terminal, config=None):
         self.sm = session_manager
         self.term = terminal
@@ -103,6 +128,7 @@ class CommandParser:
         self.history = HistoryManager(config)
         self.bookmarks = BookmarkManager()
         self.downloads = DownloadManager()
+        self.vault = VaultStore()
         self.memory = MemoryMonitor()
         self.search_mode = False
         self.user = ProfileStore()
@@ -232,7 +258,9 @@ class CommandParser:
         cmd_full = cmd_base
         sub_args = args
 
-        if cmd_base in ["SESSION", "ENGINE", "HISTORY", "BOOKMARK", "DOWNLOAD"]:
+        if cmd_base in [
+            "SESSION", "ENGINE", "HISTORY", "BOOKMARK", "DOWNLOAD", "VAULT"
+        ]:
             sub_parts = args.split(" ", 1)
             if sub_parts and sub_parts[0]:
                 sub_cmd = sub_parts[0].upper()
@@ -242,6 +270,7 @@ class CommandParser:
                     "HISTORY": self.HISTORY_ALIASES,
                     "BOOKMARK": self.BOOKMARK_ALIASES,
                     "DOWNLOAD": self.DOWNLOAD_ALIASES,
+                    "VAULT": self.VAULT_ALIASES,
                 }[cmd_base]
                 sub_cmd = alias_table.get(sub_cmd, sub_cmd)
                 sub_args = sub_parts[1] if len(sub_parts) > 1 else ""
@@ -310,6 +339,30 @@ class CommandParser:
             self.term.print("Usage: /F DOWNLOAD [LIST] [all]  (short: /fdl)")
         elif cmd_full == "DOWNLOAD_LIST":
             self.downloads.list(self.term, sub_args)
+        elif cmd_full == "VAULT":
+            self.cmd_vault_usage()
+        elif cmd_full == "VAULT_INIT":
+            self.cmd_vault_init(sub_args)
+        elif cmd_full == "VAULT_ADD":
+            self.cmd_vault_add(sub_args)
+        elif cmd_full == "VAULT_LIST":
+            self.cmd_vault_list(sub_args)
+        elif cmd_full == "VAULT_GET":
+            self.cmd_vault_get(sub_args)
+        elif cmd_full == "VAULT_COPY":
+            self.cmd_vault_copy(sub_args)
+        elif cmd_full == "VAULT_DEL":
+            self.cmd_vault_del(sub_args)
+        elif cmd_full == "VAULT_GEN":
+            self.cmd_vault_gen(sub_args)
+        elif cmd_full == "VAULT_PASSWD":
+            self.cmd_vault_passwd(sub_args)
+        elif cmd_full == "VAULT_LOCK":
+            self.cmd_vault_lock(sub_args)
+        elif cmd_full == "VAULT_EXPORT":
+            self.cmd_vault_export(sub_args)
+        elif cmd_full == "VAULT_IMPORT":
+            self.cmd_vault_import(sub_args)
         elif cmd_full == "PROFILE":
             self.cmd_profile(sub_args)
         elif cmd_full == "ADBLOCK":
@@ -464,6 +517,259 @@ class CommandParser:
         if not path:
             return self.term.print("Usage: /F BOOKMARK IMPORT <file>")
         self.bookmarks.import_file(path, self.term)
+
+    # ---------- зашифрованное хранилище паролей ----------
+    def _read_secret(self, prompt):
+        reader = getattr(self.term, "read_secret", None)
+        if reader is not None:
+            return reader(prompt)
+        import getpass
+        try:
+            return getpass.getpass(prompt)
+        except (EOFError, KeyboardInterrupt):
+            return None
+
+    def _vault_timeout(self):
+        if self.config is not None:
+            value = self.config.data.get("vault_timeout", DEFAULT_IDLE_TIMEOUT)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return value
+        return DEFAULT_IDLE_TIMEOUT
+
+    def _get_vault(self):
+        vault = self.vault
+        if vault.unlocked and vault.is_idle(self._vault_timeout()):
+            vault.lock()
+            self.term.print("Vault locked (idle timeout).")
+        return vault
+
+    def _vault_unlocked(self):
+        vault = self._get_vault()
+        if not vault.exists():
+            self.term.print("Vault is not initialized. Run: /F VAULT INIT")
+            return None
+        if vault.unlocked:
+            vault.touch()
+            return vault
+        master = self._read_secret("Vault master password: ")
+        if master is None:
+            self.term.print("Cancelled.")
+            return None
+        try:
+            vault.unlock(master)
+        except WrongPasswordError:
+            self.term.print("Error: wrong master password.")
+            return None
+        except VaultCorruptedError:
+            self.term.print("Error: vault file is damaged or unreadable.")
+            return None
+        except VaultError as e:
+            self.term.print(f"Error: {e}")
+            return None
+        return vault
+
+    def cmd_vault_usage(self):
+        self.term.print(
+            "Usage: /F VAULT <command>  (shortcuts: i a l g c d n p k x m)\n"
+            "  init                    create a new encrypted vault\n"
+            "  add <site> [login]      add/update an entry (password hidden)\n"
+            "  list                    list sites and logins (no passwords)\n"
+            "  get <site>              show the password for a site\n"
+            "  copy <site>             copy the password to the clipboard\n"
+            "  del <site>              delete an entry\n"
+            "  gen [length]            generate a strong password\n"
+            "  passwd                  change the master password\n"
+            "  lock                    lock the vault in this CLI\n"
+            "  export [file]           save an encrypted vault backup\n"
+            "  import <file>           merge another encrypted vault"
+        )
+
+    def cmd_vault_init(self, args):
+        if (args or "").strip():
+            return self.term.print("Usage: /F VAULT INIT")
+        vault = self._get_vault()
+        if vault.exists():
+            return self.term.print("Vault already exists. Use /F VAULT PASSWD to change the master password.")
+        first = self._read_secret("New master password: ")
+        if first is None:
+            return self.term.print("Cancelled.")
+        second = self._read_secret("Repeat master password: ")
+        if second is None:
+            return self.term.print("Cancelled.")
+        if first != second:
+            return self.term.print("Error: passwords do not match.")
+        try:
+            vault.init(first)
+        except VaultError as e:
+            return self.term.print(f"Error: {e}")
+        self.term.print(
+            "Vault created. Master password is not stored anywhere - "
+            "if you forget it, the vault cannot be recovered.\n"
+            "Use /F VAULT ADD <site> [login] to save a password."
+        )
+
+    def cmd_vault_add(self, args):
+        raw = (args or "").strip()
+        if not raw:
+            return self.term.print("Usage: /F VAULT ADD <site> [login]")
+        parts = raw.split(None, 1)
+        site = parts[0]
+        login = parts[1].strip() if len(parts) > 1 else ""
+        vault = self._vault_unlocked()
+        if vault is None:
+            return
+        password = self._read_secret(f"Password for {site}: ")
+        if password is None:
+            return self.term.print("Cancelled.")
+        if password == "":
+            return self.term.print("Error: empty password.")
+        confirm = self._read_secret("Repeat password: ")
+        if confirm is None:
+            return self.term.print("Cancelled.")
+        if password != confirm:
+            return self.term.print("Error: passwords do not match.")
+        try:
+            added = vault.add(site, login, password)
+        except VaultError as e:
+            return self.term.print(f"Error: {e}")
+        action = "Added" if added else "Updated"
+        suffix = f" (login: {login})" if login else ""
+        self.term.print(f"{action} vault entry for {site}{suffix}.")
+
+    def cmd_vault_list(self, args):
+        if (args or "").strip():
+            return self.term.print("Usage: /F VAULT LIST")
+        vault = self._vault_unlocked()
+        if vault is None:
+            return
+        entries = vault.entries()
+        if not entries:
+            return self.term.print("Vault is empty.")
+        self.term.print(f"Vault entries ({len(entries)}):\n")
+        for index, entry in enumerate(entries, 1):
+            login = entry.get("login") or "-"
+            url = f"  [{entry['url']}]" if entry.get("url") else ""
+            self.term.print(f"  {index:>3}  {entry['site']} — {login}{url}")
+
+    def _vault_entry(self, args, usage):
+        raw = (args or "").strip()
+        if not raw:
+            self.term.print(usage)
+            return None, None
+        if " " in raw:
+            self.term.print(usage)
+            return None, None
+        vault = self._vault_unlocked()
+        if vault is None:
+            return None, None
+        entry = vault.get(raw)
+        if entry is None:
+            self.term.print(f"No vault entry for '{raw}'.")
+            return None, None
+        return vault, entry
+
+    def cmd_vault_get(self, args):
+        _vault, entry = self._vault_entry(args, "Usage: /F VAULT GET <site>")
+        if entry is None:
+            return
+        label = f"{entry['site']} ({entry['login']})" if entry.get("login") else entry["site"]
+        self.term.print(f"Password for {label}: {entry['password']}")
+
+    def cmd_vault_copy(self, args):
+        _vault, entry = self._vault_entry(args, "Usage: /F VAULT COPY <site>")
+        if entry is None:
+            return
+        if copy_to_clipboard(entry["password"]):
+            self.term.print("Password copied to the clipboard.")
+        else:
+            self.term.print(
+                "Error: no clipboard tool found (install wl-clipboard, xclip or xsel)."
+            )
+
+    def cmd_vault_del(self, args):
+        raw = (args or "").strip()
+        if not raw or " " in raw:
+            return self.term.print("Usage: /F VAULT DEL <site>")
+        vault = self._vault_unlocked()
+        if vault is None:
+            return
+        removed = vault.delete(raw)
+        if removed is None:
+            return self.term.print(f"No vault entry for '{raw}'.")
+        self.term.print(f"Deleted vault entry for {removed['site']}.")
+
+    def cmd_vault_gen(self, args):
+        raw = (args or "").strip()
+        if raw:
+            try:
+                length = int(raw)
+            except ValueError:
+                return self.term.print("Usage: /F VAULT GEN [length]")
+        else:
+            length = DEFAULT_PASSWORD_LEN
+        self.term.print(
+            f"Generated password (not saved): {generate_password(length)}"
+        )
+
+    def cmd_vault_passwd(self, args):
+        if (args or "").strip():
+            return self.term.print("Usage: /F VAULT PASSWD")
+        vault = self._vault_unlocked()
+        if vault is None:
+            return
+        first = self._read_secret("New master password: ")
+        if first is None:
+            return self.term.print("Cancelled.")
+        second = self._read_secret("Repeat new master password: ")
+        if second is None:
+            return self.term.print("Cancelled.")
+        if first != second:
+            return self.term.print("Error: passwords do not match.")
+        try:
+            vault.change_master(first)
+        except VaultError as e:
+            return self.term.print(f"Error: {e}")
+        self.term.print("Master password changed; vault re-encrypted.")
+
+    def cmd_vault_lock(self, args):
+        if (args or "").strip():
+            return self.term.print("Usage: /F VAULT LOCK")
+        self.vault.lock()
+        self.term.print("Vault locked.")
+
+    def cmd_vault_export(self, args):
+        path = (args or "").strip() or "~/fryvo-vault-backup.json"
+        vault = self._get_vault()
+        if not vault.exists():
+            return self.term.print("Vault is not initialized.")
+        try:
+            target = vault.export_to(path)
+        except (VaultError, OSError) as e:
+            return self.term.print(f"Error: failed to export vault: {e}")
+        self.term.print(
+            f"Encrypted vault backup written to {target}.\n"
+            "It is still protected by the master password."
+        )
+
+    def cmd_vault_import(self, args):
+        path = (args or "").strip()
+        if not path:
+            return self.term.print("Usage: /F VAULT IMPORT <file>")
+        vault = self._vault_unlocked()
+        if vault is None:
+            return
+        master = self._read_secret(f"Master password of {path}: ")
+        if master is None:
+            return self.term.print("Cancelled.")
+        try:
+            added, updated = vault.import_from(path, master)
+        except WrongPasswordError:
+            return self.term.print("Error: wrong master password for the imported file.")
+        except (VaultCorruptedError, VaultNotFoundError) as e:
+            return self.term.print(f"Error: {e}")
+        except (VaultError, OSError) as e:
+            return self.term.print(f"Error: {e}")
+        self.term.print(f"Imported vault: {added} added, {updated} updated.")
 
     def cmd_logout(self):
         res = send_ipc({"action": "clear_logins"})
@@ -890,6 +1196,26 @@ BOOKMARKS
   navigation and records the visit in the workspace history. export and
   import round-trip the same JSON format, so a file can be moved to
   another machine.
+
+PASSWORDS (ENCRYPTED VAULT)
+  Encrypted local vault in ~/.local/share/fryvo/vault/vault.json.
+  Master password is never stored; scrypt derives the key and
+  AES-256-GCM encrypts the whole payload (sites, logins, passwords).
+  Passwords and the master password are typed hidden and are not added
+  to the CLI history. The vault is CLI-only and costs the daemon no RAM.
+  /f vault init                       create the vault
+  /f vault add <site> [login]         add/update (password asked hidden)
+  /f vault list                       list sites and logins (no passwords)
+  /f vault get <site>                 show the password
+  /f vault copy <site>                copy password to clipboard
+  /f vault del <site>                 delete an entry
+  /f vault gen [length]               generate a strong password
+  /f vault passwd                     change master password
+  /f vault lock                       lock the vault in this CLI
+  /f vault export [file]              write an encrypted backup
+  /f vault import <file>              merge another encrypted vault
+  Shortcuts: i a l g c d n p k x m (e.g. /f vault a site login).
+  Idle timeout: config.json "vault_timeout" seconds (default 300, 0 = off).
 
 DOWNLOADS
   Files saved by the browser, newest first, one list for all workspaces.
